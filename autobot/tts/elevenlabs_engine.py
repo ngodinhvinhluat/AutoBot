@@ -20,10 +20,10 @@ _TIMEOUT = (5, 30)           # (kết nối, đọc) giây
 
 # Model hỗ trợ tiếng Việt. eleven_multilingual_v2 KHÔNG có tiếng Việt nên không đưa vào.
 MODEL_OPTIONS: List[List[str]] = [
-    ["eleven_v4", "v4 — mới nhất, giọng tự nhiên nhất; chậm hơn Flash (~3s cho câu 5s)"],
-    ["eleven_flash_v2_5", "Flash v2.5 — nhanh nhất (~75ms), rẻ nhất, khuyến nghị cho hội thoại"],
-    ["eleven_turbo_v2_5", "Turbo v2.5 — chất lượng cao hơn Flash, vẫn nhanh"],
-    ["eleven_v3", "v3 — biểu cảm nhất, chậm hơn (không hợp hội thoại thời gian thực)"],
+    ["eleven_v4", "v4 — tự nhiên nhất"],
+    ["eleven_flash_v2_5", "Flash v2.5 — nhanh nhất, rẻ nhất"],
+    ["eleven_turbo_v2_5", "Turbo v2.5 — cân bằng"],
+    ["eleven_v3", "v3 — biểu cảm, chậm"],
 ]
 _LANGUAGE_CODE_MODELS = ("eleven_v4", "eleven_flash_v2_5", "eleven_turbo_v2_5", "eleven_v3")
 
@@ -32,33 +32,81 @@ DEFAULT_VOICE_ID = "EXAVITQu4vr4xnSDxMaL"
 
 
 def api_key() -> str:
-    return os.environ.get("ELEVENLABS_API_KEY", "").strip()
+    from autobot.core.secrets import get_secret
+    return get_secret("ELEVENLABS_API_KEY")
+
+
+LIBRARY_LANGUAGE = "vi"
+LIBRARY_PAGE_SIZE = 100
+last_voice_note = ""  # kết quả lần tải danh sách giọng gần nhất (hiện trên Dashboard khi bấm "Tải lại")
+
+
+def _label(*parts: Any) -> str:
+    return " · ".join(str(x) for x in parts if x)
+
+
+def _account_voices(key: str) -> List[List[str]]:
+    """Giọng trong tài khoản: premade, tự tạo, clone, giọng Library đã thêm vào My Voices."""
+    r = requests.get(f"{API_BASE}/voices", headers={"xi-api-key": key}, timeout=(3, 8))
+    r.raise_for_status()
+    out = []
+    for v in r.json().get("voices", []):
+        lb = v.get("labels") or {}
+        out.append([v["voice_id"], f"👤 {v.get('name', v['voice_id'])} — " + _label(v.get("category"), lb.get("gender"), lb.get("accent"))])
+    return out
+
+
+def _library_voices(key: str) -> List[List[str]]:
+    """Giọng chung trong Voice Library theo ngôn ngữ (dùng thẳng bằng voice_id; gói Free không gọi được qua API)."""
+    r = requests.get(f"{API_BASE}/shared-voices", headers={"xi-api-key": key}, timeout=(3, 8),
+                     params={"language": LIBRARY_LANGUAGE, "page_size": LIBRARY_PAGE_SIZE, "sort": "trending"})
+    r.raise_for_status()
+    out = []
+    for v in r.json().get("voices", []):
+        out.append([v["voice_id"], f"📚 {v.get('name', v['voice_id'])} — " +
+                    _label(v.get("gender"), v.get("age"), v.get("accent"), v.get("use_case"))])
+    return out
 
 
 def fetch_voice_options(default_voice_id: str) -> List[List[str]]:
-    """[[voice_id, nhãn], ...] từ tài khoản. Không có khóa / lỗi mạng -> chỉ còn giọng mặc định."""
+    """
+    [[voice_id, nhãn], ...] = giọng tài khoản (👤) + Voice Library tiếng Việt (📚) + ELEVENLABS_VOICES trong .env (📝).
+    Hai nguồn đầu cần khóa có quyền Voices: Read; thiếu quyền / lỗi mạng thì chỉ còn danh sách trong .env.
+    """
+    global last_voice_note
     opts: List[List[str]] = []
+    notes: List[str] = []
     key = api_key()
     if key:
-        try:
-            r = requests.get(f"{API_BASE}/voices", headers={"xi-api-key": key}, timeout=(3, 5))
-            r.raise_for_status()
-            for v in r.json().get("voices", []):
-                labels = v.get("labels") or {}
-                extra = " · ".join(x for x in (v.get("category"), labels.get("gender"), labels.get("accent")) if x)
-                opts.append([v["voice_id"], f"{v.get('name', v['voice_id'])}" + (f" — {extra}" if extra else "")])
-        except Exception as e:
-            write_log("TTS_WARN", f"Không lấy được danh sách giọng ElevenLabs: {e}")
-    # Giọng khai tay trong .env: ELEVENLABS_VOICES=id:Tên,id:Tên (khi khóa không có quyền Voices: Read)
+        for name, fn in (("tài khoản", _account_voices), ("Voice Library", _library_voices)):
+            try:
+                got = fn(key)
+                opts += [o for o in got if o[0] not in {x[0] for x in opts}]
+                notes.append(f"{len(got)} giọng {name}")
+            except requests.HTTPError as e:
+                code = e.response.status_code if e.response is not None else "?"
+                hint = " (khóa thiếu quyền Voices: Read)" if code == 401 else ""
+                notes.append(f"không tải được giọng {name}: HTTP {code}{hint}")
+            except Exception as e:
+                notes.append(f"không tải được giọng {name}: {e}")
+    else:
+        notes.append("chưa có ELEVENLABS_API_KEY")
+
+    # Giọng khai tay trong .env: ELEVENLABS_VOICES=id:Tên,id:Tên
     known = {o[0] for o in opts}
+    n_env = 0
     for item in os.environ.get("ELEVENLABS_VOICES", "").split(","):
         vid, _, name = item.strip().partition(":")
         vid = vid.strip()
         if vid and vid not in known:
-            opts.append([vid, f"{name.strip() or vid} — khai trong .env"])
+            opts.append([vid, f"📝 {name.strip() or vid} — khai trong .env"])
             known.add(vid)
+            n_env += 1
+    notes.append(f"{n_env} giọng khai trong .env")
     if default_voice_id not in known:
-        opts.insert(0, [default_voice_id, f"{default_voice_id} (mặc định trong .env)"])
+        opts.insert(0, [default_voice_id, f"📝 {default_voice_id} — ELEVENLABS_VOICE_ID"])
+    last_voice_note = ", ".join(notes)
+    write_log("TTS", f"Danh sách giọng ElevenLabs: {last_voice_note}")
     return opts
 
 

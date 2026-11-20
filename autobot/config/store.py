@@ -4,17 +4,19 @@ Các module khác chỉ ĐỌC CFG[...] tại thời điểm dùng -> thay đổ
 """
 import json
 import os
+import shutil
 from typing import Any, Dict, List, Tuple
 
 from autobot.config.defaults import VAD_SILENCE_SECONDS_V1
 from autobot.config.prompts import SYSTEM_INSTRUCTION_V1
 from autobot.config.schema import SETTINGS_INDEX, SETTINGS_SCHEMA
 from autobot.core.logger import write_log
-from autobot.core.paths import SETTINGS_FILE
+from autobot.core.paths import SETTINGS_EXAMPLE_FILE, SETTINGS_FILE
 
 SETTINGS_VERSION = 2
 
-CFG: Dict[str, Any] = {s["key"]: s["default"] for s in SETTINGS_SCHEMA}
+# Field "secret" (khóa API) không nằm trong CFG / settings.json: đọc ghi qua autobot.core.secrets
+CFG: Dict[str, Any] = {s["key"]: s["default"] for s in SETTINGS_SCHEMA if s["type"] != "secret"}
 
 
 def _coerce_setting(spec: Dict[str, Any], value: Any) -> Any:
@@ -49,7 +51,15 @@ def save_settings() -> None:
 
 def load_settings() -> None:
     if not os.path.exists(SETTINGS_FILE):
-        return
+        if not os.path.exists(SETTINGS_EXAMPLE_FILE):
+            return
+        # Lần chạy đầu: lấy bản mẫu (container đã làm việc này trong docker-entrypoint.sh)
+        try:
+            shutil.copyfile(SETTINGS_EXAMPLE_FILE, SETTINGS_FILE)
+            write_log("SETTINGS", f"Chưa có {SETTINGS_FILE} -> tạo từ settings.example.json")
+        except Exception as e:
+            write_log("SETTINGS", f"Không tạo được {SETTINGS_FILE} từ bản mẫu: {e}")
+            return
     try:
         with open(SETTINGS_FILE, encoding="utf-8") as f:
             saved = json.load(f)
@@ -63,7 +73,7 @@ def load_settings() -> None:
                 saved.pop("vad_silence_seconds")
                 migrated.append("vad_silence_seconds")
         for k, v in saved.items():
-            if k in SETTINGS_INDEX:
+            if k in SETTINGS_INDEX and SETTINGS_INDEX[k]["type"] != "secret":
                 try:
                     CFG[k] = _coerce_setting(SETTINGS_INDEX[k], v)
                 except Exception:
@@ -81,7 +91,7 @@ def update_settings(changes: Dict[str, Any]) -> Tuple[Dict[str, Any], Dict[str, 
     errors: Dict[str, str] = {}
     for k, v in changes.items():
         spec = SETTINGS_INDEX.get(k)
-        if spec is None:
+        if spec is None or spec["type"] == "secret":
             errors[k] = "không có cài đặt này"
             continue
         try:
@@ -102,6 +112,7 @@ def update_settings(changes: Dict[str, Any]) -> Tuple[Dict[str, Any], Dict[str, 
 def reset_settings() -> None:
     """Khôi phục toàn bộ cài đặt về mặc định và lưu lại"""
     for s in SETTINGS_SCHEMA:
-        CFG[s["key"]] = s["default"]
+        if s["type"] != "secret":
+            CFG[s["key"]] = s["default"]
     save_settings()
     write_log("SETTINGS", "↺ Đã khôi phục toàn bộ cài đặt mặc định")

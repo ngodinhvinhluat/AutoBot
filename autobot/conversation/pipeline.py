@@ -14,9 +14,7 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import WebSocket
 
-from autobot.ai.dxai_chat import DxAIChatTurn, get_dxai_api_key
-from autobot.ai.gemini_chat import GeminiChatTurn
-from autobot.ai.gemini_client import HAS_GENAI, get_active_api_key
+from autobot.ai import providers
 from autobot.ai.local_fallback import local_contextual_fallback
 from autobot.config.store import CFG
 from autobot.conversation import history
@@ -214,23 +212,23 @@ async def stream_ai_and_tts_clauses(
         for c in split_into_speakable_clauses(local_contextual_fallback(user_text, session_state)):
             await emit(c)
 
-    # Tầng 1: sinh câu trả lời (Gemini nếu có API key, không thì bộ trả lời nội bộ)
-    dxai_key = get_dxai_api_key()
-    api_key = get_active_api_key()
-    if dxai_key or (HAS_GENAI and api_key):
-        # DxAI ưu tiên khi có DXAI_API_KEY; không thì dùng Gemini như trước
-        chat = DxAIChatTurn(dxai_key, session_state, user_text) if dxai_key else GeminiChatTurn(api_key, session_state, user_text)
+    # Tầng 1: sinh câu trả lời theo nhà cung cấp chọn trên Dashboard (DxAI / Gemini); thiếu khóa / lỗi -> bộ Nội bộ
+    provider, api_key, problem = providers.resolve()
+    if provider is not None:
+        chat = provider.make_turn(api_key, session_state, user_text)
         try:
             await asyncio.wait_for(chat.stream_clauses(emit), timeout=GEMINI_TURN_TIMEOUT_SECONDS)
             if not emitted_any:
                 await emit(NOT_HEARD_REPLY)
-            write_log("GEMINI_STREAM_DONE", chat.describe())
+            write_log("AI_STREAM_DONE", chat.describe())
         except Exception as e:
-            write_log("GEMINI_ERROR", f"Lỗi stream Gemini ({type(e).__name__}: {e}) -> Dùng Local Context")
+            write_log("AI_ERROR", f"Lỗi gọi {provider.label} ({type(e).__name__}: {e}) -> Dùng bộ Nội bộ")
             if not emitted_any:
                 await emit_local_fallback()
         chat.save_to_history()
     else:
+        if problem:
+            write_log("AI_WARN", f"{problem} -> Dùng bộ Nội bộ")
         await emit_local_fallback()
 
     # Báo hiệu kết thúc hàng đợi mệnh đề và chờ tổng hợp + gửi hết các chunk PCM xuống thiết bị

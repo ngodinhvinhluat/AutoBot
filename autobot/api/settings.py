@@ -1,16 +1,21 @@
 """API cài đặt (đọc/ghi CFG) và các thao tác nhanh trên Dashboard."""
+import asyncio
+import os
 from typing import Any, Dict
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
-from autobot.config.schema import SETTINGS_SCHEMA
+from autobot.config import defaults
+from autobot.config.schema import SETTINGS_INDEX, SETTINGS_SCHEMA
 from autobot.config.store import CFG, reset_settings, update_settings
 from autobot.conversation import history
 from autobot.conversation.sessions import request_context_reset
+from autobot.core.env import load_env
+from autobot.core import secrets
 from autobot.core.paths import SETTINGS_FILE
 from autobot.devices.test_playback import play_test_tts
-from autobot.tts import vieneu_engine
+from autobot.tts import elevenlabs_engine, vieneu_engine
 
 router = APIRouter(prefix="/api")
 
@@ -24,7 +29,36 @@ async def _json_body(request: Request) -> Any:
 
 @router.get("/settings")
 async def get_settings():
-    return JSONResponse({"schema": SETTINGS_SCHEMA, "values": CFG, "file": SETTINGS_FILE})
+    return JSONResponse({"schema": SETTINGS_SCHEMA, "values": CFG, "secrets": secrets.status(), "file": SETTINGS_FILE})
+
+
+async def _reload_elevenlabs_voices() -> str:
+    """Tải lại danh sách giọng ElevenLabs vào schema. Trả về ghi chú kết quả"""
+    load_env()  # đọc lại .env: khóa mới / ELEVENLABS_VOICES vừa sửa
+    default_voice = os.environ.get("ELEVENLABS_VOICE_ID", "").strip() or defaults.ELEVENLABS_VOICE_ID
+    opts = await asyncio.to_thread(elevenlabs_engine.fetch_voice_options, CFG["elevenlabs_voice"] or default_voice)
+    SETTINGS_INDEX["elevenlabs_voice"]["options"] = opts  # cùng dict với phần tử trong SETTINGS_SCHEMA
+    return f"{len(opts)} giọng ({elevenlabs_engine.last_voice_note})"
+
+
+@router.post("/secrets")
+async def post_secrets(request: Request):
+    """Ghi khóa API {TÊN: giá trị}; giá trị rỗng = xóa khóa đã lưu (quay về .env). Không bao giờ trả khóa thật."""
+    body = await _json_body(request)
+    if not isinstance(body, dict):
+        return JSONResponse({"ok": False, "message": "Dữ liệu gửi lên phải là JSON {TÊN_KHÓA: giá trị}"}, status_code=400)
+    done, errors = [], []
+    for name, value in body.items():
+        try:
+            secrets.set_secret(str(name), str(value or ""))
+            done.append(f"{name} {'đã lưu' if value else 'đã xóa (dùng .env nếu có)'}")
+        except Exception as e:
+            errors.append(f"{name}: {e}")
+    payload = {"ok": not errors, "secrets": secrets.status(), "message": "; ".join(done + errors)}
+    if "ELEVENLABS_API_KEY" in body and not errors:
+        payload["message"] += f" · Danh sách giọng ElevenLabs: {await _reload_elevenlabs_voices()}"
+        payload["schema"] = SETTINGS_SCHEMA
+    return JSONResponse(payload, status_code=400 if errors else 200)
 
 
 @router.post("/settings")
@@ -61,5 +95,9 @@ async def run_action(name: str, request: Request):
     if name == "test_tts":
         status, payload = await play_test_tts(str(params.get("text") or ""))
         return JSONResponse(payload, status_code=status)
+
+    if name == "reload_elevenlabs_voices":
+        note = await _reload_elevenlabs_voices()
+        return JSONResponse({"ok": True, "message": f"Đã tải {note}", "values": CFG, "schema": SETTINGS_SCHEMA})
 
     return JSONResponse({"ok": False, "message": f"Không có thao tác '{name}'"}, status_code=404)

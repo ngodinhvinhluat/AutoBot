@@ -50,14 +50,14 @@ spec:
               memory: 3Gi
           # Lần đầu bật giọng đọc VieNeu phải tải model trước khi uvicorn mở cổng -> cho tối đa 10 phút
           startupProbe:
-            httpGet: { path: /api/state, port: http }
+            httpGet: { path: /healthz, port: http }
             periodSeconds: 10
             failureThreshold: 60
           readinessProbe:
-            httpGet: { path: /api/state, port: http }
+            httpGet: { path: /healthz, port: http }
             periodSeconds: 10
           livenessProbe:
-            httpGet: { path: /api/state, port: http }
+            httpGet: { path: /healthz, port: http }
             periodSeconds: 30
             timeoutSeconds: 5
             failureThreshold: 4

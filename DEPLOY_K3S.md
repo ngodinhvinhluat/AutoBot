@@ -38,7 +38,7 @@ Vì sao chỉ chạy 1 bản (`replicas: 1`, `strategy: Recreate`):
 | File | Vai trò |
 |---|---|
 | `Dockerfile` | `python:3.12-slim` + flac, libsndfile1, libgomp1. Chạy user 10001. `AUTOBOT_DATA_DIR=/data`, `HF_HOME` và `VIENEU_LOCAL_DIR` trỏ vào `/data/cache` |
-| `docker-entrypoint.sh` | Tạo `/data/recordings`, chép `settings.default.json` sang `/data/settings.json` khi volume còn trống |
+| `docker-entrypoint.sh` | Tạo `/data/recordings`, chép `settings.default.json` (đóng từ `settings.example.json`) sang `/data/settings.json` khi volume còn trống |
 | `.dockerignore` | Loại `.env`, log, ghi âm, firmware, file wav, tài liệu |
 | `k8s/base/` | namespace, pvc, deployment, service, ingress + kustomization. Dùng chung, **không** chứa IP, registry hay namespace thật |
 | `k8s/local.example/` | Mẫu overlay: namespace thật, tên image (`newName`) và **tag** (`newTag`), host của Ingress |

@@ -31,6 +31,7 @@
 //   #define WIFI_PASSWORD "mat_khau"
 //   #define K3S_HOST "autobot.<IP_node>.nip.io"   // cho SERVER_K3S
 //   #define REMOTE_HOST "<IP_may_chay_server>"    // cho SERVER_REMOTE
+//   #define DEVICE_TOKEN "<ma_ket_noi>"           // Mã kết nối thiết bị đặt trên Dashboard (bỏ trống nếu server chưa bật)
 #if __has_include("secrets.h")
 #include "secrets.h"
 #endif
@@ -44,6 +45,9 @@ const char* ssid = WIFI_SSID;
 const char* password = WIFI_PASSWORD;
 #ifndef K3S_HOST
 #define K3S_HOST "autobot.example.local"
+#endif
+#ifndef DEVICE_TOKEN
+#define DEVICE_TOKEN ""
 #endif
 #ifndef REMOTE_HOST
 #define REMOTE_HOST "192.168.1.100"
@@ -77,7 +81,7 @@ const uint16_t ws_port = 8000;
 // Kết nối ở chế độ PCM + Auto-VAD (đàm thoại rảnh tay + nhận Streaming Chunk TTS)
 const char* ws_path = "/ws/audio?format=pcm&vad=auto";
 // Lúc kết nối tự nối thêm &buf=<dung lượng bộ đệm loa>&dev=<MAC> (Server giữ ngữ cảnh hội thoại theo thiết bị)
-char wsFullPath[128];
+char wsFullPath[192];
 
 // ================= 2. CHẾ ĐỘ PHẦN CỨNG =================
 // Đặt false khi đã lắp Mic I2S (INMP441) và Mạch Loa/Tai nghe I2S (MAX98357A / PCM5102)
@@ -781,7 +785,8 @@ void setup() {
   // Báo dung lượng bộ đệm loa + mã thiết bị cho Server
   String mac = WiFi.macAddress();
   mac.replace(":", "");
-  snprintf(wsFullPath, sizeof(wsFullPath), "%s&buf=%u&dev=esp32-%s", ws_path, (unsigned)spkRingBufSize, mac.c_str());
+  snprintf(wsFullPath, sizeof(wsFullPath), "%s&buf=%u&dev=esp32-%s%s%s", ws_path, (unsigned)spkRingBufSize, mac.c_str(),
+           DEVICE_TOKEN[0] ? "&token=" : "", DEVICE_TOKEN);
 #if USE_TLS
   Serial.printf("[WS] wss://%s:%u%s\n", ws_host, ws_port, wsFullPath);
   webSocket.beginSSL(ws_host, ws_port, wsFullPath);  // TLS không kiểm tra CA (đủ cho thử nghiệm)

@@ -1,37 +1,35 @@
 """1 lượt hội thoại với agent trên DxAI (POST /api/v1/aiPlayground/chat), cắt câu trả lời thành mệnh đề để TTS đọc ngay.
 
-Cấu hình trong .env: DXAI_API_KEY (bắt buộc), DXAI_BASE_URL, DXAI_TENANT, DXAI_AGENT_CODE.
+Cấu hình trên Dashboard (nhóm Trí tuệ nhân tạo > DxAI): khóa API, địa chỉ máy chủ, tenant, mã agent.
+Giá trị mặc định lấy từ .env: DXAI_API_KEY, DXAI_BASE_URL, DXAI_TENANT, DXAI_AGENT_CODE.
 Khóa API chỉ cần scope `ai.run`; khóa đã gắn với workspace nên không cần header X-Workspace-Id.
 """
 import asyncio
-import os
 import time
 import uuid
 from typing import Any, Awaitable, Callable, Dict, List
 
 import requests
 
+from autobot.config.store import CFG
 from autobot.conversation.clauses import split_into_speakable_clauses
 from autobot.core.env import load_env
+from autobot.core.secrets import get_secret
 
-DEFAULT_BASE_URL = "https://demo.indus.nois.vn"
-DEFAULT_TENANT = "nois"
-DEFAULT_AGENT_CODE = "autobot-assistant"
 REQUEST_TIMEOUT_SECONDS = 30
-MAX_HISTORY_TURNS = 8  # mỗi lượt = 1 câu hỏi + 1 câu trả lời
 
 
 def get_dxai_api_key() -> str:
-    """Đọc nóng DXAI_API_KEY từ .env (rỗng = không dùng DxAI)."""
+    """Khóa nhập trên Dashboard, không có thì đọc nóng DXAI_API_KEY từ .env (rỗng = không dùng DxAI)."""
     load_env()
-    return os.environ.get("DXAI_API_KEY", "").strip()
+    return get_secret("DXAI_API_KEY")
 
 
 def _settings() -> Dict[str, str]:
     return {
-        "base_url": os.environ.get("DXAI_BASE_URL", DEFAULT_BASE_URL).strip().rstrip("/"),
-        "tenant": os.environ.get("DXAI_TENANT", DEFAULT_TENANT).strip(),
-        "agent": os.environ.get("DXAI_AGENT_CODE", DEFAULT_AGENT_CODE).strip(),
+        "base_url": str(CFG["dxai_base_url"]).strip().rstrip("/"),
+        "tenant": str(CFG["dxai_tenant"]).strip(),
+        "agent": str(CFG["dxai_agent_code"]).strip(),
     }
 
 
@@ -85,6 +83,6 @@ class DxAIChatTurn:
             return
         self.history.append({"role": "user", "content": self.user_text})
         self.history.append({"role": "assistant", "content": " ".join(self.reply_texts)})
-        max_items = MAX_HISTORY_TURNS * 2
+        max_items = int(CFG["history_turns"]) * 2  # mỗi lượt = 1 câu hỏi + 1 câu trả lời
         if len(self.history) > max_items:
             del self.history[: len(self.history) - max_items]

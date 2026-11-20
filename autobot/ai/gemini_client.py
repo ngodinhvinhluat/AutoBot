@@ -3,6 +3,7 @@ import os
 from typing import Any, Optional
 
 from autobot.core.env import load_env
+from autobot.core.secrets import get_secret
 
 try:
     from google import genai
@@ -21,7 +22,7 @@ _GEMINI_CLIENT_KEY: str = ""
 def get_active_api_key() -> str:
     """Lấy GEMINI_API_KEY từ biến trực tiếp hoặc đọc nóng từ file .env"""
     load_env()
-    key = (DIRECT_GEMINI_API_KEY or os.environ.get("GEMINI_API_KEY", "")).strip()
+    key = (DIRECT_GEMINI_API_KEY or get_secret("GEMINI_API_KEY")).strip()
     if key and key != "your_gemini_api_key_here" and len(key) >= 20:
         return key
     return ""

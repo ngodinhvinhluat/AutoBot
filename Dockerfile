@@ -27,7 +27,7 @@ RUN pip install -r requirements.txt "numpy<2.4"
 COPY server.py docker-entrypoint.sh ./
 COPY autobot ./autobot
 # Cài đặt mẫu, chỉ chép vào /data/settings.json khi volume chưa có
-COPY settings.json ./settings.default.json
+COPY settings.example.json ./settings.default.json
 
 RUN useradd --uid 10001 --create-home autobot \
  && mkdir -p /data && chown autobot:autobot /data \
@@ -37,7 +37,7 @@ USER 10001
 VOLUME ["/data"]
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s \
-  CMD python -c "import urllib.request,os; urllib.request.urlopen(f'http://127.0.0.1:{os.environ.get(\"PORT\",\"8000\")}/api/state', timeout=4)"
+  CMD python -c "import urllib.request,os; urllib.request.urlopen(f'http://127.0.0.1:{os.environ.get(\"PORT\",\"8000\")}/healthz', timeout=4)"
 
 ENTRYPOINT ["./docker-entrypoint.sh"]
 CMD ["python", "server.py"]

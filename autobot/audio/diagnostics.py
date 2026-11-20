@@ -24,6 +24,38 @@ def save_turn_wav(pcm_bytes: bytes) -> None:
         write_log("DEBUG_WAV", f"Đã lưu âm thanh gốc {len(pcm_bytes) / BYTES_PER_SECOND:.2f}s -> {wav_path}")
     except Exception as e:
         write_log("DEBUG_WAV", f"Lỗi lưu WAV: {e}")
+    prune_recordings()
+
+
+def prune_recordings() -> None:
+    """Giữ recordings/ trong giới hạn: xóa file cũ hơn N ngày, rồi xóa file cũ nhất tới khi tổng dung lượng <= giới hạn"""
+    try:
+        files = []
+        for name in os.listdir(RECORDINGS_DIR):
+            path = os.path.join(RECORDINGS_DIR, name)
+            if name.lower().endswith(".wav") and os.path.isfile(path):
+                st = os.stat(path)
+                files.append((st.st_mtime, st.st_size, path))
+    except FileNotFoundError:
+        return
+    except Exception as e:
+        write_log("DEBUG_WAV", f"Lỗi đọc {RECORDINGS_DIR}: {e}")
+        return
+    files.sort()  # cũ nhất trước
+    cutoff = time.time() - float(CFG["recordings_keep_days"]) * 86400
+    limit = float(CFG["recordings_max_mb"]) * 1024 * 1024
+    total = sum(f[1] for f in files)
+    removed, freed = 0, 0
+    for mtime, size, path in files:
+        if mtime >= cutoff and total <= limit:
+            break
+        try:
+            os.remove(path)
+            removed, freed, total = removed + 1, freed + size, total - size
+        except OSError:
+            pass
+    if removed:
+        write_log("DEBUG_WAV", f"🧹 Đã xóa {removed} bản ghi cũ ({freed / 1048576:.1f} MB), còn {total / 1048576:.1f} MB")
 
 
 class RxRateMonitor:

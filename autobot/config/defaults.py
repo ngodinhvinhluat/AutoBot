@@ -8,8 +8,32 @@ from autobot.core.env import load_env
 
 load_env()
 
-# --- AI (Gemini) ---
+# --- AI ---
+from autobot.core.secrets import get_secret  # noqa: E402
+
+# DxAI (nền tảng AI agent của New Ocean IS). Khóa: DXAI_API_KEY (Dashboard hoặc .env)
+DXAI_BASE_URL = os.environ.get("DXAI_BASE_URL", "").strip()  # không có mặc định: phải cấu hình máy chủ DxAI
+DXAI_TENANT = os.environ.get("DXAI_TENANT", "").strip() or "nois"
+DXAI_AGENT_CODE = os.environ.get("DXAI_AGENT_CODE", "").strip() or "autobot-assistant"
+
+# Google Gemini. Khóa: GEMINI_API_KEY
 GEMINI_MODEL = "gemini-3.5-flash-lite"
+
+
+def _default_ai_provider() -> str:
+    """AI_PROVIDER trong .env; không có thì giữ hành vi cũ: có khóa DxAI -> DxAI, có khóa Gemini -> Gemini, không -> Nội bộ"""
+    v = os.environ.get("AI_PROVIDER", "").strip().lower()
+    if v in ("dxai", "gemini", "local"):
+        return v
+    if get_secret("DXAI_API_KEY"):
+        return "dxai"
+    g = get_secret("GEMINI_API_KEY")
+    if g and g != "your_gemini_api_key_here" and len(g) >= 20:
+        return "gemini"
+    return "local"
+
+
+AI_PROVIDER = _default_ai_provider()
 
 # --- VAD: ngưỡng đo trên tín hiệu ĐÃ LỌC TẠP ÂM (300Hz - 3400Hz) ---
 VAD_START_RMS = 350              # Ngưỡng năng lượng RMS giọng nói để bắt đầu thu

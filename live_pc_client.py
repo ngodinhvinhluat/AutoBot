@@ -7,7 +7,10 @@ import sounddevice as sd
 import numpy as np
 from scipy.signal import butter, sosfilt
 
-SERVER_WS_URL = "ws://localhost:8000/ws/audio?format=pcm&vad=auto"
+
+# Mã kết nối thiết bị (Dashboard > Kết nối thiết bị). Để trống nếu server chưa đặt mã.
+_DEVICE_TOKEN = os.environ.get("AUTOBOT_DEVICE_TOKEN", "").strip()
+SERVER_WS_URL = "ws://localhost:8000/ws/audio?format=pcm&vad=auto" + (f"&token={_DEVICE_TOKEN}" if _DEVICE_TOKEN else "")
 SAMPLE_RATE = 16000
 CHUNK_SAMPLES = 1024  # ~64ms mỗi gói
 LOG_FILE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "voice_session.log")

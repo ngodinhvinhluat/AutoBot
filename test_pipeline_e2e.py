@@ -1,12 +1,16 @@
 import asyncio
 import io
+import os
 import edge_tts
 import miniaudio
 import numpy as np
 import sounddevice as sd
 import websockets
 
-SERVER_URL_STEP5 = "ws://localhost:8000/ws/audio?format=pcm&vad=auto"
+
+# Mã kết nối thiết bị (Dashboard > Kết nối thiết bị). Để trống nếu server chưa đặt mã.
+_DEVICE_TOKEN = os.environ.get("AUTOBOT_DEVICE_TOKEN", "").strip()
+SERVER_URL_STEP5 = "ws://localhost:8000/ws/audio?format=pcm&vad=auto" + (f"&token={_DEVICE_TOKEN}" if _DEVICE_TOKEN else "")
 SAMPLE_RATE = 16000
 
 

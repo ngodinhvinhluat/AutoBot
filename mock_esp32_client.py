@@ -1,10 +1,14 @@
 import asyncio
+import os
 import websockets
 import sounddevice as sd
 import numpy as np
 import miniaudio
 
-SERVER_WS_URL = "ws://localhost:8000/ws/audio"
+
+# Mã kết nối thiết bị (Dashboard > Kết nối thiết bị). Để trống nếu server chưa đặt mã.
+_DEVICE_TOKEN = os.environ.get("AUTOBOT_DEVICE_TOKEN", "").strip()
+SERVER_WS_URL = "ws://localhost:8000/ws/audio" + (f"?token={_DEVICE_TOKEN}" if _DEVICE_TOKEN else "")
 SAMPLE_RATE = 16000
 RECORD_SECONDS = 4
 

@@ -5,8 +5,9 @@ import os
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
+from autobot.ai import providers
 from autobot.ai.gemini_client import get_active_api_key, get_gemini_client
-from autobot.api import dashboard, settings, ws_audio
+from autobot.api import auth, dashboard, settings, ws_audio
 from autobot.config.store import CFG, load_settings
 from autobot.core.logger import EndpointFilter, write_log
 from autobot.core.paths import LOG_FILE_PATH, SETTINGS_FILE, WEB_DIR
@@ -19,6 +20,7 @@ PORT = int(os.getenv("PORT", "8000"))  # Chạy thêm instance: set PORT=4500 r�
 def create_app() -> FastAPI:
     load_settings()
     app = FastAPI(title="ESP32 Two-Way Conversational AI Server")
+    auth.install(app)  # đăng nhập: chặn trang + /api khi chưa đăng nhập (không chặn /ws/audio)
     app.include_router(dashboard.router)
     app.include_router(settings.router)
     app.include_router(ws_audio.router)
@@ -30,13 +32,18 @@ app = create_app()
 
 
 def _warm_up() -> str:
-    """Khởi tạo sẵn Gemini Client và (nếu bật loa) model VieNeu để lượt nói đầu tiên không phải chờ. Trả về API key"""
-    key = get_active_api_key()
+    """Khởi tạo sẵn Gemini Client (nếu đang chọn Gemini) và (nếu bật loa) model VieNeu để lượt nói đầu tiên không phải chờ. Trả về API key"""
+    key = get_active_api_key() if CFG["ai_provider"] == "gemini" else ""
     if key:
         try:
             get_gemini_client(key)
         except Exception:
             pass
+    try:
+        from autobot.audio.diagnostics import prune_recordings
+        prune_recordings()  # dọn bản ghi cũ ngay khi khởi động
+    except Exception:
+        pass
     # Chỉ nạp sẵn VieNeu khi bật giọng đọc (tắt thì khởi động nhanh hơn ~15-25s; vẫn nạp muộn nếu kết nối nào xin tts=on)
     if CFG["tts_engine"] == "vieneu" and CFG["tts_output"]:
         try:
@@ -58,7 +65,7 @@ def run() -> None:
     }.get(CFG["tts_engine"], f"Edge-TTS ({CFG['edge_voice']})")
     if not CFG["tts_output"]:
         tts_info = f"TẮT - chỉ trả lời bằng chữ (bật lại trên Dashboard | engine: {tts_info})"
-    api_status = f"ĐÃ KẾT NỐI GEMINI API ({CFG['gemini_model']} - Streaming Clause TTS)" if key else "CHƯA ĐIỀN GEMINI_API_KEY"
+    api_status = f"AI: {providers.status()[0]}"
     write_log(
         "SERVER_START",
         f"Khởi động Server Đàm thoại AI | Trạng thái: {api_status} | TTS: {tts_info} | "

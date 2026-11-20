@@ -4,8 +4,7 @@ import os
 from fastapi import APIRouter
 from fastapi.responses import FileResponse, JSONResponse
 
-from autobot.ai.gemini_client import get_active_api_key
-from autobot.config.store import CFG
+from autobot.ai import providers
 from autobot.conversation import history
 from autobot.core.logger import SYSTEM_EVENTS
 from autobot.core.paths import LOG_FILE_PATH, WEB_DIR
@@ -21,10 +20,10 @@ async def dashboard():
 
 @router.get("/api/state")
 async def get_state():
-    has_key = bool(get_active_api_key())
+    ai_mode, ai_ok = providers.status()
     return JSONResponse({
-        "ai_mode": f"Google Gemini ({CFG['gemini_model']} - Streaming Clause TTS)" if has_key else "Local Context Memory (Chưa điền GEMINI_API_KEY)",
-        "has_api_key": has_key,
+        "ai_mode": ai_mode,
+        "has_api_key": ai_ok,
         "log_file": LOG_FILE_PATH,
         "logs": history.recent(20),
         "events": SYSTEM_EVENTS[-30:],

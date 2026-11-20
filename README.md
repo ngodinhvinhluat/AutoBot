@@ -1,201 +1,280 @@
+<div align="center">
+
 # AutoBot
 
-Trợ lý giọng nói AI đàm thoại hai chiều bằng tiếng Việt. Thiết bị **ESP32-S3** (mic + loa I2S) hoặc một client trên PC stream âm thanh lên **server FastAPI**. Server nhận diện giọng nói, hỏi **Google Gemini**, rồi đọc câu trả lời bằng TTS và stream ngược về thiết bị theo từng đoạn nhỏ để giảm độ trễ.
+**Trợ lý giọng nói AI đàm thoại hai chiều bằng tiếng Việt, chạy trên ESP32-S3 hoặc máy tính.**
+Nói rảnh tay, AI trả lời đến đâu đọc đến đó — chọn được nhà cung cấp AI và bộ tổng hợp giọng ngay trên Dashboard.
 
-```
-ESP32-S3 / PC client                         Server (server.py)
-┌──────────────┐  PCM 16kHz/16-bit/mono   ┌─────────────────────────────────────────────┐
-│ Mic (INMP441)│ ───── WebSocket ───────► │ VAD ─► STT (Google) ─► Gemini ─► TTS        │
-│ Loa(MAX98357)│ ◄──── PCM chunk 2KB ──── │                          (VieNeu / Edge-TTS)│
-└──────────────┘      /ws/audio           └─────────────────────────────────────────────┘
-                                            Dashboard web: http://localhost:8000/
+![Python](https://img.shields.io/badge/python-%E2%89%A53.10-3776AB)
+![FastAPI](https://img.shields.io/badge/FastAPI-WebSocket-009688)
+![ESP32-S3](https://img.shields.io/badge/ESP32--S3-I2S%20mic%20%2B%20loa-E7352C)
+[![Giấy phép](https://img.shields.io/badge/gi%E1%BA%A5y%20ph%C3%A9p-MIT-green)](LICENSE)
+
+[Bắt đầu nhanh](#bắt-đầu-nhanh) · [Thiết bị](#kết-nối-thiết-bị) · [Cấu hình](#cấu-hình) · [Bảo mật](#bảo-mật-dashboard) · [API](#api) · [Triển khai](#triển-khai) · [Xử lý sự cố](#xử-lý-sự-cố)
+
+</div>
+
+---
+
+## Tổng quan
+
+Thiết bị (ESP32-S3 có mic + loa I2S, hoặc client trên PC) stream âm thanh lên server FastAPI qua WebSocket. Server tự phát hiện lúc bạn nói xong, nhận dạng giọng nói, hỏi AI, rồi tổng hợp giọng đọc và gửi ngược về thiết bị **theo từng mệnh đề** — không chờ AI trả lời xong cả câu.
+
+```mermaid
+flowchart LR
+    D["🎙️ Thiết bị<br/>ESP32-S3 · PC client"] -- "PCM 16 kHz · /ws/audio" --> VAD["VAD<br/>tự ngắt câu"]
+    VAD --> STT["STT<br/>Google Speech"]
+    STT --> AI["AI<br/>DxAI · Gemini · Nội bộ"]
+    AI -- "từng mệnh đề" --> TTS["TTS<br/>VieNeu · Edge · ElevenLabs"]
+    TTS -- "PCM theo nhịp phát" --> D
+    DB["🖥️ Dashboard<br/>cài đặt · log · khóa API"] -.-> AI
+    DB -.-> TTS
 ```
 
 ## Tính năng
 
-- Đàm thoại rảnh tay: tự phát hiện bắt đầu/kết thúc câu nói (Auto-VAD, ngưỡng thích nghi theo tiếng ồn nền).
-- Nhiều lượt hội thoại, giữ ngữ cảnh theo từng thiết bị (`history_turns` lượt gần nhất).
-- Streaming theo mệnh đề: Gemini trả lời đến đâu, TTS đọc và gửi về thiết bị đến đó.
-- Hai engine TTS: **VieNeu-TTS** chạy cục bộ (48kHz, nhiều giọng) **Edge-TTS** của Microsoft, hoặc **ElevenLabs** (cloud, dùng giọng trong tài khoản của bạn).
-- Không có `GEMINI_API_KEY` vẫn chạy được ở chế độ rule-based nội bộ.
-- Dashboard web để xem hội thoại và log realtime, chỉnh cài đặt, xóa ngữ cảnh, thử TTS.
+| | |
+|---|---|
+| 🗣️ **Rảnh tay** | Tự phát hiện bắt đầu / kết thúc câu nói (VAD), ngưỡng tự thích nghi theo tiếng ồn phòng |
+| ⚡ **Độ trễ thấp** | Cắt câu trả lời thành mệnh đề, tổng hợp và phát song song; VieNeu / ElevenLabs phát dần trong lúc tổng hợp |
+| 🤖 **Nhiều nhà cung cấp AI** | **DxAI** (nền tảng AI agent của New Ocean IS), **Google Gemini**, hoặc bộ trả lời **Nội bộ** không cần Internet — đổi trên Dashboard |
+| 🔊 **Ba bộ tổng hợp giọng** | **VieNeu** (chạy trên máy), **Edge-TTS** (Microsoft, miễn phí), **ElevenLabs** (cloud, giọng trong tài khoản / Voice Library) |
+| 🧠 **Nhớ ngữ cảnh** | Giữ hội thoại theo từng thiết bị, kể cả khi thiết bị mất kết nối rồi vào lại |
+| 🖥️ **Dashboard** | Xem hội thoại & log realtime, chỉnh mọi cài đặt (áp dụng ngay), nhập khóa API, phát thử giọng |
+| 🔐 **Bảo vệ** | Đăng nhập bằng mật khẩu; khóa API lưu riêng, không bao giờ hiện lại trên trang |
+| ☸️ **Sẵn sàng triển khai** | Dockerfile + manifest k3s, dữ liệu gom vào một volume |
 
-## Yêu cầu
+## Bắt đầu nhanh
 
-- Python 3.10 trở lên (đã chạy thử trên 3.14).
-- Gemini API key từ [Google AI Studio](https://aistudio.google.com/) (không bắt buộc).
-- Có Internet: STT dùng Google Web Speech API, Gemini và Edge-TTS đều gọi ra ngoài.
-- Chỉ khi dùng ESP32: board ESP32-S3 (N16R8, có PSRAM), mic INMP441, loa MAX98357A, Arduino IDE.
-
-## Cài đặt
+**Yêu cầu:** Python 3.10+ (đã chạy trên 3.14) · Internet (nhận dạng giọng nói, AI và TTS cloud gọi ra ngoài).
 
 ```powershell
-git clone git@github.com:ngodinhvinhluat/AutoBot.git
+git clone https://github.com/phongptn93/AutoBot.git
 cd AutoBot
 
 python -m venv .venv
 .venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 
-copy .env.example .env
-```
-
-Mở `.env` và điền API key (xem phần [Cấu hình](#cấu-hình)).
-
-> Lần đầu dùng giọng VieNeu, `vieneu` sẽ tải model nên khởi động hơi lâu. Nếu không cần giọng cục bộ, đặt `TTS_ENGINE=edge_tts`.
-
-## Chạy server
-
-```powershell
 python server.py
 ```
 
-Hoặc dùng uvicorn trực tiếp:
+1. Mở <http://localhost:8000/> → **tạo mật khẩu** Dashboard ở lần đầu.
+2. Ở nhóm **🤖 Trí tuệ nhân tạo**, chọn nhà cung cấp và dán **khóa API** (hoặc để **Nội bộ** để chạy thử không cần khóa).
+3. Ở nhóm **🔊 Loa & giọng đọc**, chọn bộ tổng hợp giọng.
+4. Ở nhóm **📟 Kết nối thiết bị**, bấm 🎲 để tạo **mã kết nối thiết bị** rồi Lưu (bắt buộc nếu server mở ra Internet).
+5. Kết nối một thiết bị — cách nhanh nhất là [client trên PC](#client-trên-pc).
 
-```powershell
-uvicorn server:app --host 0.0.0.0 --port 8000
-```
+> [!TIP]
+> Lần đầu dùng **VieNeu**, thư viện tải model nên khởi động mất 15–25 giây. Muốn khởi động nhanh, chọn **Edge-TTS**.
 
-Mặc định server nghe ở cổng `8000`. Muốn đổi cổng hoặc chạy thêm một instance: `$env:PORT=4500; python server.py`.
-
-Mở Dashboard tại <http://localhost:8000/>.
+Đổi cổng hoặc chạy thêm một instance: `$env:PORT=4500; python server.py` (hoặc `uvicorn server:app --host 0.0.0.0 --port 8000`).
 
 ## Kết nối thiết bị
 
-### Cách 1: Client trên PC (dễ nhất, không cần phần cứng)
+### Client trên PC
 
-Dùng mic và loa của máy tính, trong terminal khác:
+Dùng mic và loa của máy tính, không cần phần cứng:
 
 ```powershell
 python live_pc_client.py
 ```
 
-Client mở `ws://localhost:8000/ws/audio?format=pcm&vad=auto`, thu mic, gửi lên server và phát lại giọng trả lời. Nó ghi log vào `voice_session.log`.
+Client mở `ws://localhost:8000/ws/audio?format=pcm&vad=auto`, thu mic, gửi lên server và phát lại giọng trả lời. Server đã đặt mã kết nối thiết bị thì chạy kèm `$env:AUTOBOT_DEVICE_TOKEN="<mã>"`.
 
-### Cách 2: ESP32-S3
+### ESP32-S3
 
-1. Mở [esp32_full_duplex/esp32_full_duplex.ino](esp32_full_duplex/esp32_full_duplex.ino) trong Arduino IDE.
-2. Cài thư viện: `WebSocketsClient` (arduinoWebSockets) và `U8g2`.
-3. Sửa phần cấu hình ở đầu file:
-   - `ssid` / `password`: WiFi của bạn.
-   - `SERVER_MODE`: `SERVER_NGROK` đi qua Internet bằng domain ngrok (`wss`, cổng 443), `SERVER_LAN` nối thẳng IP LAN của máy chạy server (`ws`, cổng 8000), `SERVER_K3S` nối pod trên k3s qua Traefik (`ws`, cổng 80, xem [DEPLOY_K3S.md](DEPLOY_K3S.md)).
-   - `ws_host`: domain ngrok hoặc IPv4 của máy chạy server.
-4. Chọn board ESP32-S3, bật **Tools → PSRAM → OPI PSRAM**, rồi nạp.
+**Phần cứng:** ESP32-S3 N16R8 (có PSRAM) · mic INMP441 · ampli loa MAX98357A · OLED I2C (tùy chọn).
 
-Sơ đồ chân mặc định:
+1. Mở [esp32_full_duplex/esp32_full_duplex.ino](esp32_full_duplex/esp32_full_duplex.ino) bằng Arduino IDE; cài thư viện `WebSocketsClient` (arduinoWebSockets) và `U8g2`.
+2. Tạo `esp32_full_duplex/secrets.h` (đã `.gitignore`) chứa thông tin WiFi và địa chỉ server:
+
+   ```cpp
+   #define WIFI_SSID     "ten_wifi"
+   #define WIFI_PASSWORD "mat_khau"
+   #define REMOTE_HOST   "192.168.1.100"            // cho SERVER_REMOTE
+   #define K3S_HOST      "autobot.<IP_node>.nip.io" // cho SERVER_K3S
+   #define DEVICE_TOKEN  "<mã kết nối thiết bị>"     // trùng với mã đặt trên Dashboard
+   ```
+
+   Rồi chọn `SERVER_MODE` ở đầu file `.ino`:
+
+   | `SERVER_MODE` | Kết nối | Giao thức |
+   |---|---|---|
+   | `SERVER_LAN` | IP LAN khai trong `.ino` | `ws`, cổng 8000 |
+   | `SERVER_REMOTE` | Máy khác, IP `REMOTE_HOST` | `ws`, cổng 8000 |
+   | `SERVER_NGROK` | Domain ngrok qua Internet | `wss`, cổng 443 |
+   | `SERVER_K3S` | Pod trên k3s qua Traefik, host `K3S_HOST` | `ws`, cổng 80 |
+
+3. Chọn board ESP32-S3, bật **Tools → PSRAM → OPI PSRAM**, rồi nạp.
 
 | Thành phần | Chân |
 |---|---|
 | Mic INMP441 (WS / SCK / SD) | GPIO 4 / 5 / 6 |
 | Loa MAX98357A (DIN / BCLK / LRC) | GPIO 7 / 15 / 16 |
 | OLED (SDA / SCL) | GPIO 41 / 42 |
-| Nút nhấn để nói (PTT) | GPIO 0 (nút BOOT) |
+| Nút nhấn để nói | GPIO 0 (nút BOOT) |
 
-ESP32 hoạt động half-duplex: khóa mic khi đang phát tiếng AI để tránh vọng âm từ loa vào mic. Server gửi dữ liệu theo nhịp phát dựa vào dung lượng bộ đệm loa mà thiết bị báo qua tham số `buf`.
+ESP32 chạy half-duplex: khóa mic khi đang phát tiếng để tránh vọng âm. Server gửi âm thanh theo nhịp phát, dựa vào dung lượng bộ đệm loa thiết bị báo qua tham số `buf`.
 
-### Cách 3: Đưa server ra Internet bằng ngrok
+### Qua Internet bằng ngrok
 
-Cần khi ESP32 không cùng mạng LAN với máy chạy server. Xem [NGROK_SUBSITE_GUIDE.md](NGROK_SUBSITE_GUIDE.md). Tóm tắt:
+Khi thiết bị không cùng mạng LAN với server — xem [NGROK_SUBSITE_GUIDE.md](NGROK_SUBSITE_GUIDE.md):
 
 ```powershell
 ngrok start --all --config "$env:LOCALAPPDATA\ngrok\ngrok.yml" --config ngrok.yml
 ```
 
-[ngrok.yml](ngrok.yml) chia một domain thành hai site theo đường dẫn: `/` đến cổng 8000 và `/b/` đến cổng 4500. Hãy đổi domain trong file cho đúng domain ngrok của bạn.
-
 ## Cấu hình
 
-### `.env` (bí mật, không commit)
+Hầu hết cài đặt chỉnh **trên Dashboard** và có hiệu lực ngay, không cần khởi động lại. Mỗi nhóm chỉ hiện cài đặt của lựa chọn đang dùng.
+
+### Nhà cung cấp AI
+
+| Nhà cung cấp | Cần | Cấu hình trên Dashboard |
+|---|---|---|
+| **DxAI** | Khóa API scope `ai.run` (DxAI › Quản trị › Khóa API) và **địa chỉ máy chủ DxAI** | Địa chỉ máy chủ, tenant, mã agent. Tính cách và công cụ cấu hình trên chính agent DxAI |
+| **Google Gemini** | Khóa từ [Google AI Studio](https://aistudio.google.com/) | Model, mức suy nghĩ, lời nhắc hệ thống |
+| **Nội bộ** | — | Trả lời đơn giản theo luật, dùng khi chạy thử hoặc mất kết nối |
+
+Nhà cung cấp đã chọn mà thiếu khóa hoặc gọi lỗi, AutoBot tự trả lời bằng bộ Nội bộ và báo trên dòng **Chế độ AI**.
+
+### Bộ tổng hợp giọng
+
+| Bộ | Đặc điểm | Ghi chú |
+|---|---|---|
+| **VieNeu** | Chạy trên máy, 48 kHz, nhiều giọng tiếng Việt, phát dần | Tốn CPU; chọn `int8` để nhanh hơn ~1.7× |
+| **Edge-TTS** | Microsoft, miễn phí, cần Internet | Giọng Hoài My / Nam Minh; cũng là dự phòng khi bộ khác lỗi |
+| **ElevenLabs** | Cloud, trả phí theo ký tự, phát dần | Danh sách giọng lấy từ tài khoản + Voice Library tiếng Việt (nút ↻). Khóa cần quyền *Text to Speech* (+ *Voices: Read* để tải danh sách giọng). Giọng Voice Library cần gói trả phí |
+
+Độ trễ đo trên câu 5 giây với ElevenLabs khi bật phát dần: `eleven_flash_v2_5` cất tiếng sau ~0.9 s, `eleven_v4` sau ~1.5 s.
+
+### Biến môi trường (`.env`)
+
+`.env` là tùy chọn — giá trị mặc định khi chưa chỉnh trên Dashboard, và nơi đặt khóa khi triển khai tự động. Xem đầy đủ trong [.env.example](.env.example).
 
 | Biến | Ý nghĩa |
 |---|---|
-| `GEMINI_API_KEY` | API key Gemini. Để trống thì server chạy bằng bộ xử lý rule-based. |
-| `TTS_ENGINE` | `vieneu` (cục bộ), `edge_tts` (Microsoft Cloud) hoặc `elevenlabs` |
-| `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID`, `ELEVENLABS_MODEL` | Khóa, giọng, model ElevenLabs (xem `.env.example`) |
-| `TTS_VOICE` | Giọng VieNeu: Ngọc Huyền, Thùy Dung, Trúc Ly, Mai Anh |
-| `TTS_RATE` | Tốc độ đọc cho Edge-TTS, ví dụ `+0%` |
+| `AI_PROVIDER` | `dxai` · `gemini` · `local`. Bỏ trống: có khóa DxAI → DxAI, có khóa Gemini → Gemini, không → Nội bộ |
+| `DXAI_API_KEY`, `DXAI_BASE_URL`, `DXAI_TENANT`, `DXAI_AGENT_CODE` | Kết nối DxAI |
+| `GEMINI_API_KEY` | Khóa Gemini |
+| `TTS_ENGINE` | `vieneu` · `edge_tts` · `elevenlabs` |
+| `TTS_OUTPUT` | `on` / `off` — phát giọng đọc ra loa |
+| `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID`, `ELEVENLABS_MODEL` | Kết nối ElevenLabs |
+| `ELEVENLABS_VOICES` | Danh sách giọng thêm vào ô chọn: `id:Tên,id:Tên` |
+| `DEVICE_TOKEN` | Mã kết nối thiết bị cho `/ws/audio` (trống = không kiểm tra) |
+| `AUTOBOT_DATA_DIR` | Thư mục dữ liệu (mặc định: thư mục dự án; container: `/data`) |
+| `LOG_MAX_MB` | Dung lượng `voice_session.log` trước khi xoay vòng, mặc định `10` (giữ 3 bản cũ) |
+| `PORT` | Cổng server, mặc định `8000` |
 
-`.env` được đọc nóng mỗi lần cần key, nên đổi key không phải khởi động lại server.
+### Dữ liệu chạy
 
-### `settings.json` (cài đặt runtime)
+Tất cả nằm trong `AUTOBOT_DATA_DIR`:
 
-Chỉnh được trực tiếp trên Dashboard hoặc qua `POST /api/settings`. Một số khóa chính:
+| File | Nội dung | Commit? |
+|---|---|---|
+| `settings.json` | Cài đặt chỉnh trên Dashboard. Lần chạy đầu tạo từ [settings.example.json](settings.example.json) | ❌ (bản mẫu thì có) |
+| `secrets.json` | Khóa API và mã kết nối thiết bị nhập trên Dashboard (ưu tiên hơn `.env`) | ❌ |
+| `auth.json` | Hash mật khẩu Dashboard | ❌ |
+| `voice_session.log` (+ `.1` … `.3`) | Log hội thoại, tự xoay vòng theo `LOG_MAX_MB` | ❌ |
+| `recordings/` | Âm thanh từng lượt khi bật chẩn đoán; tự xóa theo số ngày và dung lượng tối đa đặt trên Dashboard | ❌ |
 
-| Khóa | Ý nghĩa |
-|---|---|
-| `tts_output`, `tts_engine`, `tts_stream` | Bật/tắt giọng đọc, chọn engine, bật streaming |
-| `vieneu_voice`, `vieneu_precision` | Giọng và độ chính xác model VieNeu |
-| `edge_voice`, `tts_rate`, `tts_boost_db` | Giọng Edge-TTS, tốc độ, tăng âm lượng |
-| `elevenlabs_voice`, `elevenlabs_model`, `elevenlabs_stability/similarity/style/speed/speaker_boost` | Giọng (lấy từ tài khoản), model và voice settings của ElevenLabs |
-| `gemini_model`, `gemini_thinking` | Model Gemini và mức suy luận |
-| `history_turns` | Số lượt hội thoại giữ làm ngữ cảnh |
-| `system_instruction` | Prompt hệ thống (tính cách, độ dài, định dạng câu trả lời) |
-| `stt_language` | Ngôn ngữ nhận diện, mặc định `vi-VN` |
-| `vad_*` | Tham số phát hiện tiếng nói (ngưỡng, thời gian im lặng, độ dài tối đa) |
-| `debug_save_wav` | Lưu âm thanh từng lượt vào `recordings/` để chẩn đoán |
+## Bảo mật Dashboard
 
-Nếu chưa có `settings.json`, server dùng giá trị mặc định trong [autobot/config/defaults.py](autobot/config/defaults.py).
+- **Mật khẩu:** lần đầu mở trang sẽ yêu cầu tạo mật khẩu (≥ 8 ký tự). Lưu dạng hash PBKDF2-SHA256 có salt; phiên là cookie `HttpOnly` có chữ ký, hạn 30 ngày. Sai 5 lần liên tiếp thì IP đó bị khóa 60 giây.
+- **Đổi mật khẩu:** nút 🔐 trên Dashboard; mọi phiên ở thiết bị khác bị đăng xuất.
+- **Quên mật khẩu:** xóa `auth.json` trong thư mục dữ liệu rồi tải lại trang.
+- **Khóa API:** chỉ ghi, không đọc lại — Dashboard hiện bản che (`sk_49…c40a`) và nguồn (Dashboard / `.env`).
+- **Phạm vi bảo vệ:** trang `/` và mọi `/api/*` cần đăng nhập. `/healthz` và `/static/*` mở.
+- **Kết nối thiết bị:** `/ws/audio` không dùng mật khẩu mà dùng **mã kết nối thiết bị** (Dashboard › 📟 Kết nối thiết bị, nút 🎲 tạo mã). Thiết bị gửi `?token=<mã>` hoặc header `X-Device-Token`; sai mã bị từ chối (đóng mã 1008). Chưa đặt mã thì mọi thiết bị đều vào được — **luôn đặt mã khi server ra Internet**, nếu không người lạ có thể dùng bot và tiêu quota AI / TTS trả phí.
+
+> [!IMPORTANT]
+> Ai mở Dashboard **đầu tiên** sẽ là người tạo mật khẩu. Khi triển khai ra mạng công khai, hãy vào tạo mật khẩu ngay sau khi server chạy.
 
 ## API
 
-| Route | Mô tả |
-|---|---|
-| `GET /` | Dashboard |
-| `GET /api/state` | Trạng thái realtime: chế độ AI, hội thoại, sự kiện, thiết bị đang kết nối |
-| `GET` / `POST /api/settings` | Đọc / cập nhật cài đặt |
-| `POST /api/action/{name}` | `reset_context`, `clear_history`, `reset_settings`, `test_tts` |
-| `WS /ws/audio` | Kênh âm thanh hai chiều với thiết bị |
+| Route | Đăng nhập | Mô tả |
+|---|---|---|
+| `GET /` · `GET /login` | ✅ · — | Dashboard · trang đăng nhập |
+| `GET /api/state` | ✅ | Trạng thái realtime: nhà cung cấp AI, hội thoại, sự kiện, thiết bị |
+| `GET` / `POST /api/settings` | ✅ | Đọc / cập nhật cài đặt |
+| `POST /api/secrets` | ✅ | Ghi khóa API `{TÊN: giá trị}` (rỗng = xóa) |
+| `POST /api/action/{name}` | ✅ | `reset_context` · `clear_history` · `reset_settings` · `test_tts` · `reload_elevenlabs_voices` |
+| `/api/auth/*` | — | `status` · `setup` · `login` · `logout` · `change` (cần đăng nhập) |
+| `GET /healthz` | — | Health check cho k8s |
+| `WS /ws/audio` | mã thiết bị | Kênh âm thanh hai chiều với thiết bị |
 
 Tham số query của `/ws/audio`:
 
 | Tham số | Giá trị | Ý nghĩa |
 |---|---|---|
-| `format` | `pcm` / `mp3` (mặc định `mp3`) | Định dạng âm thanh server gửi về |
-| `vad` | `auto` / `manual` (mặc định `manual`) | `auto`: server tự ngắt câu. `manual`: thiết bị gửi `END_OF_SPEECH` khi nói xong |
-| `tts` | `on` / `off` | Ép bật/tắt giọng đọc cho kết nối này |
-| `buf` | số byte | Dung lượng bộ đệm loa của thiết bị, để server gửi theo nhịp phát |
+| `format` | `pcm` · `mp3` (mặc định) | Định dạng âm thanh server gửi về |
+| `vad` | `auto` · `manual` (mặc định) | `auto`: server tự ngắt câu. `manual`: thiết bị gửi `END_OF_SPEECH` |
+| `tts` | `on` · `off` | Ép bật / tắt giọng đọc cho kết nối này |
+| `buf` | số byte | Dung lượng bộ đệm loa, để server gửi đúng nhịp phát |
 | `dev` | chuỗi | Định danh thiết bị (ESP32 dùng MAC) để giữ ngữ cảnh hội thoại |
+| `token` | chuỗi | Mã kết nối thiết bị (bắt buộc khi server đã đặt mã) |
+
+## Triển khai
+
+Docker + k3s: xem [DEPLOY_K3S.md](DEPLOY_K3S.md).
+
+```powershell
+.\deploy-k3s.ps1 -Tag 0.2.0
+```
+
+- Dữ liệu (cài đặt, khóa API, mật khẩu, cache model) nằm ở `/data` trên PVC — giữ nguyên qua các lần restart pod.
+- Probe của pod dùng `/healthz`, không cần đăng nhập.
+- Secret `autobot-env` được tạo lại từ `.env` mỗi lần deploy — `.env` cần đủ các khóa đang dùng, hoặc nhập khóa trên Dashboard sau khi deploy.
 
 ## Kiểm thử
 
-Cần server đang chạy ở `localhost:8000`.
+Cần server đang chạy ở `localhost:8000`:
 
 ```powershell
-# Giả lập ESP32: thu mic 4 giây, gửi lên, nhận và phát lại giọng trả lời
-python mock_esp32_client.py
-
-# Test end-to-end toàn pipeline
-python test_pipeline_e2e.py
+python mock_esp32_client.py     # giả lập ESP32: thu mic 4 s, gửi lên, phát lại câu trả lời
+python test_pipeline_e2e.py     # test end-to-end toàn pipeline
 ```
 
-## Cấu trúc thư mục
+## Cấu trúc mã nguồn
 
-```
-server.py                 Điểm khởi chạy
+```text
+server.py                  Điểm khởi chạy
 autobot/
-  main.py                 Tạo app FastAPI, warm-up model, chạy uvicorn
-  api/                    Dashboard, settings, WebSocket /ws/audio
-  audio/                  VAD, DSP (lọc DC/high-pass), chẩn đoán âm thanh
-  stt/                    Nhận diện giọng nói (Google)
-  ai/                     Gemini client, chat streaming, fallback rule-based
-  tts/                    VieNeu, Edge-TTS, synthesizer, phát lại
-  conversation/           Pipeline hội thoại, lịch sử, phiên theo thiết bị, tách mệnh đề
-  config/                 Giá trị mặc định, schema, lưu/đọc settings.json
-  devices/                Registry thiết bị đang kết nối
-  core/                   Đường dẫn, logger, đọc .env, định dạng âm thanh
-  web/                    Giao diện Dashboard (HTML/CSS/JS)
-esp32_full_duplex/        Firmware ESP32-S3 đầy đủ (mic + loa + OLED)
-esp32_audio_test/         Sketch thử âm thanh đơn giản
-live_pc_client.py         Client rảnh tay chạy trên PC
-mock_esp32_client.py      Giả lập ESP32 bằng mic PC
-test_pipeline_e2e.py      Test end-to-end
-.backup/                  Bản mã cũ trước khi tách module
+  main.py                  Tạo app FastAPI, gắn router, warm-up, chạy uvicorn
+  api/                     Dashboard, cài đặt, khóa API, đăng nhập, WebSocket /ws/audio
+  ai/                      Danh sách nhà cung cấp (providers.py), DxAI, Gemini, bộ Nội bộ
+  tts/                     VieNeu, Edge-TTS, ElevenLabs, synthesizer, phát theo nhịp
+  stt/                     Nhận dạng giọng nói (Google)
+  audio/                   VAD, DSP, chẩn đoán âm thanh
+  conversation/            Pipeline hội thoại, phiên theo thiết bị, cắt mệnh đề
+  config/                  Giá trị mặc định, schema cài đặt Dashboard, settings.json
+  core/                    Đường dẫn, log, .env, khóa API (secrets), mật khẩu (auth)
+  devices/                 Thiết bị đang kết nối, phát thử
+  web/                     Dashboard + trang đăng nhập (HTML / CSS / JS)
+esp32_full_duplex/         Firmware ESP32-S3 (mic + loa + OLED)
+esp32_audio_test/          Sketch thử âm thanh
+k8s/  Dockerfile           Đóng gói và manifest k3s
+live_pc_client.py          Client rảnh tay trên PC
+mock_esp32_client.py       Giả lập ESP32 bằng mic PC
+test_pipeline_e2e.py       Test end-to-end
 ```
 
 ## Xử lý sự cố
 
-- **Dashboard báo "Chưa điền GEMINI_API_KEY"**: kiểm tra `.env` có đúng tên biến và key dài từ 20 ký tự trở lên.
-- **Khởi động chậm 15-25 giây**: server đang nạp model VieNeu. Tắt `tts_output` hoặc dùng `edge_tts` để khởi động nhanh hơn.
-- **Không nghe ra chữ / hay cắt câu**: chỉnh các tham số `vad_*` trong `settings.json`. Bật `debug_save_wav` để nghe lại âm thanh server nhận được trong `recordings/`.
-- **Tiếng ESP32 bị giật**: kiểm tra đã bật OPI PSRAM khi nạp firmware (không có PSRAM thì bộ đệm chỉ còn khoảng 1 giây).
-- **Mic ESP32 chỉ thu nhiễu 50Hz**: kiểm tra dây SD của INMP441 và chân L/R, không để thả nổi.
+| Triệu chứng | Cách xử lý |
+|---|---|
+| Dòng **Chế độ AI** màu vàng, báo thiếu khóa | Nhập khóa API trong khối nhà cung cấp trên Dashboard, hoặc thêm vào `.env` |
+| ElevenLabs báo **HTTP 402** trong log | Giọng Voice Library cần gói trả phí; dùng giọng premade / tự tạo, hoặc nâng gói. AutoBot tự đọc bằng Edge-TTS và thử lại sau 10 phút |
+| Ô chọn giọng ElevenLabs chỉ có giọng trong `.env` | Khóa thiếu quyền *Voices: Read* — bật quyền rồi bấm ↻ |
+| Khởi động chậm 15–25 giây | Đang nạp model VieNeu; tắt giọng đọc hoặc chọn Edge-TTS |
+| Hay cắt câu / không nhận ra chữ | Chỉnh nhóm **🎙️ Nghe & ngắt câu**; bật lưu WAV để nghe lại âm thanh server nhận trong `recordings/` |
+| Tiếng ESP32 bị giật | Kiểm tra đã bật OPI PSRAM khi nạp (không có PSRAM bộ đệm chỉ ~1 giây) |
+| Mic ESP32 chỉ thu tiếng ù 50 Hz | Kiểm tra dây SD và chân L/R của INMP441, không để thả nổi |
+| Quên mật khẩu Dashboard | Xóa `auth.json` trong thư mục dữ liệu, tải lại trang |
+| Thiết bị không kết nối được, log có `WS_REJECT` | Mã kết nối thiết bị sai hoặc thiếu — kiểm tra `DEVICE_TOKEN` trong `secrets.h` / `AUTOBOT_DEVICE_TOKEN` |
+| Chế độ AI báo "chưa cấu hình địa chỉ máy chủ DxAI" | Nhập địa chỉ máy chủ ở khối DxAI trên Dashboard hoặc `DXAI_BASE_URL` trong `.env` |
+
+## Giấy phép
+
+Phát hành theo giấy phép [MIT](LICENSE) © 2026 Phong Pham.

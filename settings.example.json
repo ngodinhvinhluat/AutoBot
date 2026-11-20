@@ -1,6 +1,6 @@
 {
   "tts_output": true,
-  "tts_engine": "elevenlabs",
+  "tts_engine": "edge_tts",
   "tts_stream": true,
   "vieneu_voice": "Trúc Ly",
   "vieneu_precision": "int8",
@@ -25,7 +25,5 @@
   "hum_notch": false,
   "debug_save_wav": true,
   "debug_log_rx_rate": true,
-  "_version": 2,
-  "elevenlabs_voice": "xjyQliDr4k3i3iSr1wSb",
-  "elevenlabs_model": "eleven_v4"
+  "_version": 2
 }

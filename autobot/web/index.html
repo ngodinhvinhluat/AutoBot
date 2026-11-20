@@ -8,7 +8,13 @@
 </head>
 <body>
   <div class="container">
-    <h1>🎧 AutoBot — Bảng điều khiển đàm thoại giọng nói</h1>
+    <div class="topbar">
+      <h1>🎧 AutoBot — Bảng điều khiển đàm thoại giọng nói</h1>
+      <div class="topactions">
+        <button class="secondary" onclick="openChangePassword()">🔐 Đổi mật khẩu</button>
+        <button class="secondary" onclick="logout()">↪ Đăng xuất</button>
+      </div>
+    </div>
 
     <div class="card status">
       <div><strong>Chế độ AI:</strong> <span id="mode" style="color:var(--ok)">Đang tải...</span></div>
@@ -45,6 +51,25 @@
     </div>
   </div>
   <div id="toast"></div>
+
+  <dialog id="pwDialog" class="card">
+    <form id="pwForm">
+      <h3>🔐 Đổi mật khẩu đăng nhập</h3>
+      <input type="text" name="username" value="admin" autocomplete="username" hidden/>
+      <label for="pwCur">Mật khẩu hiện tại</label>
+      <input type="password" id="pwCur" autocomplete="current-password" required/>
+      <label for="pwNew">Mật khẩu mới (ít nhất 8 ký tự)</label>
+      <input type="password" id="pwNew" autocomplete="new-password" minlength="8" required/>
+      <label for="pwNew2">Nhập lại mật khẩu mới</label>
+      <input type="password" id="pwNew2" autocomplete="new-password" required/>
+      <div class="small muted" style="margin-top:8px">Đổi xong, các thiết bị khác đang đăng nhập sẽ phải đăng nhập lại.</div>
+      <div class="err" id="pwErr" role="alert"></div>
+      <div class="dlgactions">
+        <button type="button" class="secondary" onclick="document.getElementById('pwDialog').close()">Hủy</button>
+        <button type="submit" id="pwBtn">Đổi mật khẩu</button>
+      </div>
+    </form>
+  </dialog>
 
   <script src="static/dashboard.js"></script>
 </body>

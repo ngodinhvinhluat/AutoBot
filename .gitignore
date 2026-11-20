@@ -1,5 +1,10 @@
 ﻿# Secrets
 .env
+secrets.json
+auth.json
+
+# Cài đặt chạy (Dashboard ghi đè); bản mẫu là settings.example.json
+/settings.json
 
 # Runtime data / logs (ghi âm, log hội thoại)
 recordings/

@@ -7,75 +7,139 @@ from autobot.tts.elevenlabs_engine import MODEL_OPTIONS as _EL_MODELS
 from autobot.tts.elevenlabs_engine import fetch_voice_options as _el_voice_options
 from autobot.tts.voices import vieneu_voice_options
 
+G_DEV = "📟 Kết nối thiết bị"
 G_TTS = "🔊 Loa & giọng đọc"
-G_AI = "🤖 Trí tuệ nhân tạo (Gemini)"
+G_AI = "🤖 Trí tuệ nhân tạo"
 G_VAD = "🎙️ Nghe & ngắt câu (VAD / STT)"
 G_DBG = "🩺 Chẩn đoán"
+
+# Tiêu đề phụ trong nhóm (section) + điều kiện hiện (show_if: {key: [giá trị...]}) — Dashboard ẩn control không áp dụng
+S_COMMON = "Chung"
+S_EL = "Giọng ElevenLabs"
+S_PLAY = "Phát ra loa"
 
 _TTS_RATES = ("-20%", "-10%", "+0%", "+10%", "+20%", "+30%")
 
 SETTINGS_SCHEMA: List[Dict[str, Any]] = [
-    {"group": G_TTS, "key": "tts_output", "type": "bool", "default": d.TTS_OUTPUT_DEFAULT,
+    {"group": G_DEV, "key": "device_token", "type": "secret", "secret": "DEVICE_TOKEN", "generate": True,
+     "label": "Mã kết nối thiết bị (token)",
+     "help": "Có mã: thiết bị phải gửi ?token=<mã> khi kết nối /ws/audio, sai thì bị từ chối. Để trống: mọi thiết bị đều "
+             "kết nối được — không nên khi mở server ra Internet (người lạ dùng bot sẽ tốn quota AI / TTS). "
+             "ESP32: #define DEVICE_TOKEN trong secrets.h · client PC: biến môi trường AUTOBOT_DEVICE_TOKEN."},
+
+    # --- Chung ---
+    {"group": G_TTS, "section": S_COMMON, "key": "tts_output", "type": "bool", "default": d.TTS_OUTPUT_DEFAULT,
      "label": "Phát giọng đọc ra loa",
      "help": "Tắt = chỉ trả lời bằng chữ (Dashboard + OLED), phản hồi nhanh hơn ~4s."},
-    {"group": G_TTS, "key": "tts_engine", "type": "select", "default": d.TTS_ENGINE if d.TTS_ENGINE in ("vieneu", "edge_tts", "elevenlabs") else "vieneu",
+    {"group": G_TTS, "section": S_COMMON, "key": "tts_engine", "type": "select",
+     "default": d.TTS_ENGINE if d.TTS_ENGINE in ("vieneu", "edge_tts", "elevenlabs") else "vieneu",
      "label": "Bộ tổng hợp giọng",
-     "options": [["vieneu", "VieNeu (chạy trên máy, giọng tự nhiên)"], ["edge_tts", "Edge-TTS (Microsoft, cần Internet)"],
-                 ["elevenlabs", "ElevenLabs (cloud, cần ELEVENLABS_API_KEY, tính phí theo ký tự)"]]},
-    {"group": G_TTS, "key": "elevenlabs_voice", "type": "select", "default": d.ELEVENLABS_VOICE_ID,
-     "label": "Giọng ElevenLabs", "options": _el_voice_options(d.ELEVENLABS_VOICE_ID),
-     "help": "Lấy từ tài khoản ElevenLabs lúc khởi động server (gồm giọng clone / Voice Library đã thêm). "
-             "Thêm giọng mới trên elevenlabs.io thì khởi động lại server để hiện ở đây."},
-    {"group": G_TTS, "key": "elevenlabs_model", "type": "select",
-     "default": d.ELEVENLABS_MODEL if d.ELEVENLABS_MODEL in [m[0] for m in _EL_MODELS] else "eleven_flash_v2_5",
-     "label": "Model ElevenLabs", "options": _EL_MODELS},
-    {"group": G_TTS, "key": "elevenlabs_stability", "type": "range", "default": 0.5, "min": 0, "max": 1, "step": 0.05,
-     "label": "ElevenLabs — Stability",
-     "help": "Thấp: biểu cảm, dao động hơn. Cao: đều, ổn định. Model v3 chỉ nhận 0 / 0.5 / 1."},
-    {"group": G_TTS, "key": "elevenlabs_similarity", "type": "range", "default": 0.75, "min": 0, "max": 1, "step": 0.05,
-     "label": "ElevenLabs — Similarity", "help": "Bám sát giọng gốc bao nhiêu. Quá cao có thể kéo theo tạp âm của mẫu."},
-    {"group": G_TTS, "key": "elevenlabs_style", "type": "range", "default": 0.0, "min": 0, "max": 1, "step": 0.05,
-     "label": "ElevenLabs — Style exaggeration", "help": "Tăng phong cách giọng gốc; > 0 làm chậm tổng hợp. Để 0 cho hội thoại."},
-    {"group": G_TTS, "key": "elevenlabs_speed", "type": "range", "default": 1.0, "min": 0.7, "max": 1.2, "step": 0.05, "unit": "×",
-     "label": "ElevenLabs — Tốc độ đọc"},
-    {"group": G_TTS, "key": "elevenlabs_speaker_boost", "type": "bool", "default": True,
-     "label": "ElevenLabs — Speaker boost", "help": "Tăng độ giống giọng gốc, thêm chút độ trễ."},
-    {"group": G_TTS, "key": "tts_stream", "type": "bool", "default": True,
-     "label": "Phát dần khi đang tổng hợp (VieNeu v3 Turbo / ElevenLabs stream)",
-     "help": "Bật: loa cất tiếng sau ~0.4s tổng hợp thay vì chờ xong cả câu (1-3s). Tắt: tổng hợp trọn từng câu rồi mới phát."},
-    {"group": G_TTS, "key": "vieneu_voice", "type": "select", "default": d.TTS_VOICE,
-     "label": "Giọng VieNeu", "options": vieneu_voice_options(d.TTS_VOICE)},
-    {"group": G_TTS, "key": "vieneu_precision", "type": "select", "default": "fp32",
-     "label": "Độ chính xác model VieNeu (CPU)",
+     "options": [["vieneu", "VieNeu — chạy trên máy"], ["edge_tts", "Edge-TTS — Microsoft, miễn phí"],
+                 ["elevenlabs", "ElevenLabs — cloud, trả phí"]],
+     "help": "Chỉ hiện cài đặt của bộ đang chọn. VieNeu / ElevenLabs lỗi thì tự đọc bằng Edge-TTS."},
+
+    # --- VieNeu ---
+    {"group": G_TTS, "section": "Giọng VieNeu", "show_if": {"tts_engine": ["vieneu"]},
+     "key": "vieneu_voice", "type": "select", "default": d.TTS_VOICE,
+     "label": "Giọng đọc", "options": vieneu_voice_options(d.TTS_VOICE)},
+    {"group": G_TTS, "section": "Giọng VieNeu", "show_if": {"tts_engine": ["vieneu"]},
+     "key": "vieneu_precision", "type": "select", "default": "fp32",
+     "label": "Độ chính xác model (CPU)",
      "options": [["fp32", "fp32 — mặc định của thư viện"], ["int8", "int8 — nhanh ~1.7x (đo trên i7-7700)"]],
      "help": "Đổi là nạp lại model ở nền (~15s), lượt đang nói vẫn dùng model cũ. Thư viện cảnh báo int8 có thể méo "
              "trên CPU không có VNNI (i7-7700 không có) — đo thử chưa thấy méo, hãy nghe so sánh."},
-    {"group": G_TTS, "key": "edge_voice", "type": "select", "default": "vi-VN-HoaiMyNeural",
-     "label": "Giọng Edge-TTS",
+
+    # --- Edge-TTS ---
+    {"group": G_TTS, "section": "Giọng Edge-TTS", "show_if": {"tts_engine": ["edge_tts"]},
+     "key": "edge_voice", "type": "select", "default": "vi-VN-HoaiMyNeural",
+     "label": "Giọng đọc",
      "options": [["vi-VN-HoaiMyNeural", "Hoài My — Nữ"], ["vi-VN-NamMinhNeural", "Nam Minh — Nam"]]},
-    {"group": G_TTS, "key": "tts_rate", "type": "select", "default": d.TTS_RATE if d.TTS_RATE in _TTS_RATES else "+0%",
-     "label": "Tốc độ đọc (Edge-TTS)",
+    {"group": G_TTS, "section": "Giọng Edge-TTS", "show_if": {"tts_engine": ["edge_tts"]},
+     "key": "tts_rate", "type": "select", "default": d.TTS_RATE if d.TTS_RATE in _TTS_RATES else "+0%",
+     "label": "Tốc độ đọc",
      "options": [["-20%", "Chậm (-20%)"], ["-10%", "Hơi chậm (-10%)"], ["+0%", "Bình thường"], ["+10%", "Hơi nhanh (+10%)"], ["+20%", "Nhanh (+20%)"], ["+30%", "Rất nhanh (+30%)"]]},
-    {"group": G_TTS, "key": "tts_max_prebuffer", "type": "range", "default": 2.0, "min": 0, "max": 5, "step": 0.5, "unit": "s",
+
+    # --- ElevenLabs ---
+    {"group": G_TTS, "section": S_EL, "show_if": {"tts_engine": ["elevenlabs"]},
+     "key": "elevenlabs_api_key", "type": "secret", "secret": "ELEVENLABS_API_KEY", "label": "Khóa API",
+     "help": "elevenlabs.io > Developers > API Keys. Cần quyền Text to Speech; thêm Voices: Read để tải danh sách giọng."},
+    {"group": G_TTS, "section": S_EL, "show_if": {"tts_engine": ["elevenlabs"]},
+     "key": "elevenlabs_voice", "type": "select", "default": d.ELEVENLABS_VOICE_ID,
+     "label": "Giọng đọc", "options": _el_voice_options(d.ELEVENLABS_VOICE_ID), "reload_action": "reload_elevenlabs_voices",
+     "help": "👤 giọng trong tài khoản · 📚 Voice Library tiếng Việt (100 giọng thịnh hành) · 📝 ELEVENLABS_VOICES trong .env. "
+             "👤/📚 cần khóa có quyền Voices: Read; giọng 📚 cần gói trả phí. Bấm ↻ để tải lại, không cần khởi động lại server."},
+    {"group": G_TTS, "section": S_EL, "show_if": {"tts_engine": ["elevenlabs"]},
+     "key": "elevenlabs_model", "type": "select",
+     "default": d.ELEVENLABS_MODEL if d.ELEVENLABS_MODEL in [m[0] for m in _EL_MODELS] else "eleven_flash_v2_5",
+     "label": "Model", "options": _EL_MODELS,
+     "help": "Đo câu 5s: v4 cất tiếng sau ~1.5s, Flash v2.5 sau ~0.9s (khi bật phát dần)."},
+    {"group": G_TTS, "section": S_EL, "show_if": {"tts_engine": ["elevenlabs"]},
+     "key": "elevenlabs_speed", "type": "range", "default": 1.0, "min": 0.7, "max": 1.2, "step": 0.05, "unit": "×",
+     "label": "Tốc độ đọc"},
+    {"group": G_TTS, "section": S_EL, "show_if": {"tts_engine": ["elevenlabs"]},
+     "key": "elevenlabs_stability", "type": "range", "default": 0.5, "min": 0, "max": 1, "step": 0.05,
+     "label": "Stability — độ ổn định",
+     "help": "Thấp: biểu cảm, dao động hơn. Cao: đều, ổn định. Model v3 chỉ nhận 0 / 0.5 / 1."},
+    {"group": G_TTS, "section": S_EL, "show_if": {"tts_engine": ["elevenlabs"]},
+     "key": "elevenlabs_similarity", "type": "range", "default": 0.75, "min": 0, "max": 1, "step": 0.05,
+     "label": "Similarity — bám giọng gốc", "help": "Quá cao có thể kéo theo tạp âm của mẫu giọng."},
+    {"group": G_TTS, "section": S_EL, "show_if": {"tts_engine": ["elevenlabs"]},
+     "key": "elevenlabs_style", "type": "range", "default": 0.0, "min": 0, "max": 1, "step": 0.05,
+     "label": "Style — phóng đại phong cách", "help": "> 0 làm chậm tổng hợp. Để 0 cho hội thoại."},
+    {"group": G_TTS, "section": S_EL, "show_if": {"tts_engine": ["elevenlabs"]},
+     "key": "elevenlabs_speaker_boost", "type": "bool", "default": True,
+     "label": "Speaker boost", "help": "Tăng độ giống giọng gốc, thêm chút độ trễ."},
+
+    # --- Phát ra loa (chung) ---
+    {"group": G_TTS, "section": S_PLAY, "show_if": {"tts_engine": ["vieneu", "elevenlabs"]},
+     "key": "tts_stream", "type": "bool", "default": True,
+     "label": "Phát dần khi đang tổng hợp",
+     "help": "Bật: loa cất tiếng ngay khi có mẩu âm thanh đầu thay vì chờ xong cả câu. Tắt: tổng hợp trọn từng câu rồi mới phát."},
+    {"group": G_TTS, "section": S_PLAY, "key": "tts_max_prebuffer", "type": "range", "default": 2.0, "min": 0, "max": 5, "step": 0.5, "unit": "s",
      "label": "Chờ tối đa trước khi phát (chống ngắt quãng)",
-     "help": "VieNeu trên CPU gần sát thời gian thực: khi câu trả lời dài, server tự ước lượng và chờ thêm "
+     "help": "Khi câu trả lời dài mà tổng hợp gần sát thời gian thực, server tự ước lượng và chờ thêm "
              "(không quá mức này) để phát liền mạch. 0 = phát ngay, có thể ngắt quãng giữa các câu."},
-    {"group": G_TTS, "key": "tts_boost_db", "type": "range", "default": d.TTS_BOOST_DB, "min": 0, "max": 15, "step": 1, "unit": "dB",
+    {"group": G_TTS, "section": S_PLAY, "key": "tts_boost_db", "type": "range", "default": d.TTS_BOOST_DB, "min": 0, "max": 15, "step": 1, "unit": "dB",
      "label": "Tăng âm lượng",
      "help": "Chuẩn hóa lên ~95% rồi tăng thêm (nén mềm). 6-9dB: to rõ; >12dB: dễ rè. "
              "Khi phát dần: chuẩn hóa theo đỉnh điển hình của giọng (tự học qua các câu)."},
 
-    {"group": G_AI, "key": "gemini_model", "type": "text", "default": d.GEMINI_MODEL,
-     "label": "Model Gemini"},
-    {"group": G_AI, "key": "gemini_thinking", "type": "select", "default": "low",
-     "label": "Mức suy nghĩ của AI",
+    # --- Chung ---
+    {"group": G_AI, "section": S_COMMON, "key": "ai_provider", "type": "select", "default": d.AI_PROVIDER,
+     "label": "Nhà cung cấp AI",
+     "options": [["dxai", "DxAI — AI agent của New Ocean IS"], ["gemini", "Google Gemini"], ["local", "Nội bộ — không cần Internet"]],
+     "help": "Chỉ hiện cài đặt của nhà cung cấp đang chọn. Chưa có khóa API hoặc gọi lỗi thì tự trả lời bằng bộ Nội bộ."},
+    {"group": G_AI, "section": S_COMMON, "key": "history_turns", "type": "range", "default": 20, "min": 2, "max": 60, "step": 1, "unit": "lượt",
+     "label": "Số lượt hội thoại AI ghi nhớ",
+     "help": "Ngữ cảnh gắn theo thiết bị: ESP32 mất kết nối rồi vào lại vẫn nhớ. Không nói gì 30 phút thì bắt đầu cuộc trò chuyện mới."},
+
+    # --- DxAI ---
+    {"group": G_AI, "section": "DxAI", "show_if": {"ai_provider": ["dxai"]},
+     "key": "dxai_api_key", "type": "secret", "secret": "DXAI_API_KEY", "label": "Khóa API",
+     "help": "Dạng dxai_{tenant}_{prefix}_{secret}, scope ai.run — tạo ở DxAI > Quản trị > Khóa API."},
+    {"group": G_AI, "section": "DxAI", "show_if": {"ai_provider": ["dxai"]},
+     "key": "dxai_base_url", "type": "text", "default": d.DXAI_BASE_URL, "label": "Địa chỉ máy chủ",
+     "help": "VD: https://dxai.example.com — máy chủ DxAI có agent cần dùng."},
+    {"group": G_AI, "section": "DxAI", "show_if": {"ai_provider": ["dxai"]},
+     "key": "dxai_tenant", "type": "text", "default": d.DXAI_TENANT, "label": "Tenant"},
+    {"group": G_AI, "section": "DxAI", "show_if": {"ai_provider": ["dxai"]},
+     "key": "dxai_agent_code", "type": "text", "default": d.DXAI_AGENT_CODE, "label": "Mã agent",
+     "help": "Tính cách, lời nhắc hệ thống, công cụ và model cấu hình trên chính agent ở DxAI."},
+
+    # --- Google Gemini ---
+    {"group": G_AI, "section": "Google Gemini", "show_if": {"ai_provider": ["gemini"]},
+     "key": "gemini_api_key", "type": "secret", "secret": "GEMINI_API_KEY", "label": "Khóa API",
+     "help": "Google AI Studio > Get API key."},
+    {"group": G_AI, "section": "Google Gemini", "show_if": {"ai_provider": ["gemini"]},
+     "key": "gemini_model", "type": "text", "default": d.GEMINI_MODEL, "label": "Model"},
+    {"group": G_AI, "section": "Google Gemini", "show_if": {"ai_provider": ["gemini"]},
+     "key": "gemini_thinking", "type": "select", "default": "low",
+     "label": "Mức suy nghĩ",
      "options": [["minimal", "Tối thiểu (nhanh nhất, nông nhất)"], ["low", "Thấp (khuyến nghị)"],
                  ["medium", "Vừa (chậm hơn)"], ["high", "Cao (chậm nhất)"]],
      "help": "Đo thực tế với flash-lite: minimal và low đều có chữ đầu sau ~0.5-1s."},
-    {"group": G_AI, "key": "history_turns", "type": "range", "default": 20, "min": 2, "max": 60, "step": 1, "unit": "lượt",
-     "label": "Số lượt hội thoại AI ghi nhớ",
-     "help": "Ngữ cảnh gắn theo thiết bị: ESP32 mất kết nối rồi vào lại vẫn nhớ. Không nói gì 30 phút thì bắt đầu cuộc trò chuyện mới."},
-    {"group": G_AI, "key": "system_instruction", "type": "textarea", "default": SYSTEM_INSTRUCTION,
+    {"group": G_AI, "section": "Google Gemini", "show_if": {"ai_provider": ["gemini"]},
+     "key": "system_instruction", "type": "textarea", "default": SYSTEM_INSTRUCTION,
      "label": "Lời nhắc hệ thống (tính cách & cách trả lời)",
      "help": "Áp dụng từ lượt nói tiếp theo. Nên giữ yêu cầu trả lời ngắn để giọng đọc nhanh."},
 
@@ -107,6 +171,12 @@ SETTINGS_SCHEMA: List[Dict[str, Any]] = [
 
     {"group": G_DBG, "key": "debug_save_wav", "type": "bool", "default": d.DEBUG_SAVE_TURN_WAV,
      "label": "Lưu WAV gốc mỗi lượt nói (thư mục recordings/)"},
+    {"group": G_DBG, "key": "recordings_keep_days", "type": "range", "default": 7, "min": 1, "max": 90, "step": 1, "unit": "ngày",
+     "show_if": {"debug_save_wav": [True]},
+     "label": "Giữ bản ghi trong", "help": "Bản ghi cũ hơn bị xóa tự động mỗi khi lưu bản mới."},
+    {"group": G_DBG, "key": "recordings_max_mb", "type": "range", "default": 500, "min": 50, "max": 5000, "step": 50, "unit": "MB",
+     "show_if": {"debug_save_wav": [True]},
+     "label": "Dung lượng tối đa cho bản ghi", "help": "Vượt mức thì xóa bản ghi cũ nhất trước. ~32 KB mỗi giây nói."},
     {"group": G_DBG, "key": "debug_log_rx_rate", "type": "bool", "default": d.DEBUG_LOG_RX_RATE,
      "label": "Ghi log tốc độ nhận âm thanh mỗi 10s"},
 ]

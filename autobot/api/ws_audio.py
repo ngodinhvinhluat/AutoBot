@@ -7,11 +7,14 @@ Tham số URL:
   tts=on|off       ép bật/tắt giọng đọc cho kết nối này (bỏ trống = theo Dashboard)
   buf=<bytes>      dung lượng bộ đệm loa của thiết bị (quyết định gửi trước bao nhiêu giây)
   dev=<id>         mã thiết bị (MAC) để giữ ngữ cảnh khi kết nối lại
+  token=<mã>       mã kết nối thiết bị (bắt buộc khi đã đặt DEVICE_TOKEN trên Dashboard / .env)
 Thiết bị nhận: "START_OF_TTS", "USER:<chữ>", "AI:<chữ>", PCM/MP3 bytes, "END_OF_TTS".
 """
 import asyncio
 import contextlib
-from typing import Optional
+import hmac
+import time
+from typing import Dict, Optional
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
@@ -20,14 +23,36 @@ from autobot.audio.vad import CapturedSpeech, VoiceActivityDetector
 from autobot.conversation.sessions import get_device_session
 from autobot.conversation.turn import TurnContext, process_turn
 from autobot.core.logger import write_log
+from autobot.core.secrets import get_secret
 from autobot.devices import registry
 from autobot.tts.playback import send_lead_for_buffer
 
 router = APIRouter()
 
 
+_REJECT_LOG_EVERY_SECONDS = 60.0
+_last_reject_log: Dict[str, float] = {}
+
+
+def _device_token_ok(websocket: WebSocket) -> bool:
+    """Đã đặt DEVICE_TOKEN (Dashboard / .env) -> thiết bị phải gửi đúng mã qua ?token= hoặc header X-Device-Token"""
+    expected = get_secret("DEVICE_TOKEN")
+    if not expected:
+        return True
+    got = websocket.query_params.get("token") or websocket.headers.get("x-device-token", "")
+    return hmac.compare_digest(got.encode(), expected.encode())
+
+
 @router.websocket("/ws/audio")
 async def audio_endpoint(websocket: WebSocket):
+    if not _device_token_ok(websocket):
+        ip = websocket.client.host if websocket.client else "?"
+        now = time.monotonic()
+        if now - _last_reject_log.get(ip, 0.0) >= _REJECT_LOG_EVERY_SECONDS:  # không để 1 thiết bị sai mã làm ngập log
+            _last_reject_log[ip] = now
+            write_log("WS_REJECT", f"⛔ Từ chối kết nối /ws/audio từ {ip}: thiếu hoặc sai mã kết nối thiết bị")
+        await websocket.close(code=1008)  # trước accept -> client nhận HTTP 403 lúc bắt tay
+        return
     await websocket.accept()
     q = websocket.query_params
     output_format = q.get("format", "mp3").lower()

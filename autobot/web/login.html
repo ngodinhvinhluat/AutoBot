@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>AutoBot - Đăng nhập</title>
+  <link rel="stylesheet" href="static/dashboard.css"/>
+  <style>
+    body { display: flex; align-items: center; justify-content: center; min-height: 100vh; box-sizing: border-box; padding: 16px; }
+    .auth { width: 100%; max-width: 380px; }
+    .auth h1 { font-size: 22px; margin-bottom: 4px; }
+    .auth .sub { color: var(--muted); font-size: 14px; margin: 0 0 18px; line-height: 1.5; }
+    .auth label { display: block; font-size: 13px; color: #cbd5e1; margin: 12px 0 6px; }
+    .auth input { padding: 10px 11px; font-size: 15px; }
+    .auth button { width: 100%; margin-top: 18px; padding: 11px; font-size: 15px; font-weight: 600; }
+    .auth .err { color: var(--bad); font-size: 13.5px; min-height: 20px; margin-top: 10px; }
+    .auth .hint { color: var(--muted); font-size: 12.5px; margin-top: 14px; line-height: 1.5; }
+  </style>
+</head>
+<body>
+  <form class="card auth" id="form" autocomplete="on">
+    <h1>🎧 AutoBot</h1>
+    <p class="sub" id="sub">Đang tải...</p>
+    <input type="text" name="username" value="admin" autocomplete="username" hidden/>
+    <label for="pw" id="pwLabel">Mật khẩu</label>
+    <input type="password" id="pw" required/>
+    <div id="confirmRow" hidden>
+      <label for="pw2">Nhập lại mật khẩu</label>
+      <input type="password" id="pw2" autocomplete="new-password"/>
+    </div>
+    <button type="submit" id="btn" disabled>Đăng nhập</button>
+    <div class="err" id="err" role="alert"></div>
+    <div class="hint" id="hint" hidden>Quên mật khẩu: xóa file <code>auth.json</code> trong thư mục dữ liệu của server (k3s: <code>/data</code>) rồi tải lại trang để tạo mật khẩu mới.</div>
+  </form>
+
+  <script>
+    let setupMode = false, minLen = 8;
+    const $ = id => document.getElementById(id);
+
+    async function init() {
+      const st = await (await fetch('api/auth/status')).json();
+      if (st.logged_in) { location.replace('./'); return; }
+      setupMode = !st.configured; minLen = st.min_length || 8;
+      $('confirmRow').hidden = !setupMode;
+      $('pw2').required = setupMode;
+      $('pw').autocomplete = setupMode ? 'new-password' : 'current-password';
+      $('hint').hidden = setupMode;
+      $('pwLabel').textContent = setupMode ? `Mật khẩu mới (ít nhất ${minLen} ký tự)` : 'Mật khẩu';
+      $('sub').textContent = setupMode
+        ? 'Lần đầu sử dụng: hãy tạo mật khẩu để bảo vệ Bảng điều khiển. Lần sau vào trang sẽ cần mật khẩu này.'
+        : 'Nhập mật khẩu để vào Bảng điều khiển.';
+      $('btn').textContent = setupMode ? 'Tạo mật khẩu & vào trang' : 'Đăng nhập';
+      $('btn').disabled = false;
+      $('pw').focus();
+    }
+
+    $('form').addEventListener('submit', async e => {
+      e.preventDefault();
+      $('err').textContent = '';
+      const pw = $('pw').value;
+      if (setupMode) {
+        if (pw.length < minLen) { $('err').textContent = `Mật khẩu cần ít nhất ${minLen} ký tự`; return; }
+        if (pw !== $('pw2').value) { $('err').textContent = 'Hai lần nhập không khớp'; return; }
+      }
+      $('btn').disabled = true;
+      try {
+        const res = await fetch(setupMode ? 'api/auth/setup' : 'api/auth/login', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: pw }),
+        });
+        const data = await res.json();
+        if (res.ok && data.ok) { location.replace('./'); return; }
+        $('err').textContent = data.message || 'Không thành công';
+        if (!setupMode) { $('pw').value = ''; $('pw').focus(); }
+        if (setupMode && /Đã có mật khẩu/.test(data.message || '')) init();
+      } catch (err) {
+        $('err').textContent = 'Lỗi kết nối server: ' + err;
+      }
+      $('btn').disabled = false;
+    });
+
+    init().catch(err => { $('sub').textContent = 'Không kết nối được server: ' + err; });
+  </script>
+</body>
+</html>
