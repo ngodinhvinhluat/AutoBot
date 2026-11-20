@@ -29,7 +29,9 @@ COPY autobot ./autobot
 # Cài đặt mẫu, chỉ chép vào /data/settings.json khi volume chưa có
 COPY settings.example.json ./settings.default.json
 
-RUN useradd --uid 10001 --create-home autobot \
+# sed: bỏ \r nếu build từ bản checkout Windows (CRLF) — shebang "#!/bin/sh\r" làm container không khởi động được
+RUN sed -i 's/\r$//' docker-entrypoint.sh \
+ && useradd --uid 10001 --create-home autobot \
  && mkdir -p /data && chown autobot:autobot /data \
  && chmod +x docker-entrypoint.sh
 USER 10001

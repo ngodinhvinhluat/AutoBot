@@ -1,0 +1,2 @@
+# Script chạy trong container Linux: luôn LF (Windows autocrlf=true sẽ đổi sang CRLF -> "exec ...: no such file or directory")
+*.sh text eol=lf
