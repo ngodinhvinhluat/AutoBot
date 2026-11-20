@@ -16,7 +16,7 @@ ESP32-S3 / PC client                         Server (server.py)
 - Đàm thoại rảnh tay: tự phát hiện bắt đầu/kết thúc câu nói (Auto-VAD, ngưỡng thích nghi theo tiếng ồn nền).
 - Nhiều lượt hội thoại, giữ ngữ cảnh theo từng thiết bị (`history_turns` lượt gần nhất).
 - Streaming theo mệnh đề: Gemini trả lời đến đâu, TTS đọc và gửi về thiết bị đến đó.
-- Hai engine TTS: **VieNeu-TTS** chạy cục bộ (48kHz, nhiều giọng) hoặc **Edge-TTS** của Microsoft.
+- Hai engine TTS: **VieNeu-TTS** chạy cục bộ (48kHz, nhiều giọng) **Edge-TTS** của Microsoft, hoặc **ElevenLabs** (cloud, dùng giọng trong tài khoản của bạn).
 - Không có `GEMINI_API_KEY` vẫn chạy được ở chế độ rule-based nội bộ.
 - Dashboard web để xem hội thoại và log realtime, chỉnh cài đặt, xóa ngữ cảnh, thử TTS.
 
@@ -110,7 +110,8 @@ ngrok start --all --config "$env:LOCALAPPDATA\ngrok\ngrok.yml" --config ngrok.ym
 | Biến | Ý nghĩa |
 |---|---|
 | `GEMINI_API_KEY` | API key Gemini. Để trống thì server chạy bằng bộ xử lý rule-based. |
-| `TTS_ENGINE` | `vieneu` (cục bộ) hoặc `edge_tts` (Microsoft Cloud) |
+| `TTS_ENGINE` | `vieneu` (cục bộ), `edge_tts` (Microsoft Cloud) hoặc `elevenlabs` |
+| `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID`, `ELEVENLABS_MODEL` | Khóa, giọng, model ElevenLabs (xem `.env.example`) |
 | `TTS_VOICE` | Giọng VieNeu: Ngọc Huyền, Thùy Dung, Trúc Ly, Mai Anh |
 | `TTS_RATE` | Tốc độ đọc cho Edge-TTS, ví dụ `+0%` |
 
@@ -125,6 +126,7 @@ Chỉnh được trực tiếp trên Dashboard hoặc qua `POST /api/settings`. 
 | `tts_output`, `tts_engine`, `tts_stream` | Bật/tắt giọng đọc, chọn engine, bật streaming |
 | `vieneu_voice`, `vieneu_precision` | Giọng và độ chính xác model VieNeu |
 | `edge_voice`, `tts_rate`, `tts_boost_db` | Giọng Edge-TTS, tốc độ, tăng âm lượng |
+| `elevenlabs_voice`, `elevenlabs_model`, `elevenlabs_stability/similarity/style/speed/speaker_boost` | Giọng (lấy từ tài khoản), model và voice settings của ElevenLabs |
 | `gemini_model`, `gemini_thinking` | Model Gemini và mức suy luận |
 | `history_turns` | Số lượt hội thoại giữ làm ngữ cảnh |
 | `system_instruction` | Prompt hệ thống (tính cách, độ dài, định dạng câu trả lời) |

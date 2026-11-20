@@ -5,11 +5,16 @@ from typing import AsyncIterator, Callable, Iterator
 
 from autobot.config.store import CFG
 from autobot.tts.edge_engine import mp3_to_pcm_bytes, text_to_speech_bytes
+from autobot.tts.elevenlabs_engine import elevenlabs_stream_pcm, elevenlabs_synth_pcm
 from autobot.tts.vieneu_engine import vieneu_stream_pcm, vieneu_synth_pcm
 
 
 async def synth_clause_pcm(text: str) -> tuple[bytes, str]:
-    """Tổng hợp 1 mệnh đề thành PCM 16kHz (VieNeu lỗi -> dự phòng Edge/gTTS). Trả về (pcm, tên engine)"""
+    """Tổng hợp 1 mệnh đề thành PCM 16kHz (VieNeu/ElevenLabs lỗi -> dự phòng Edge/gTTS). Trả về (pcm, tên engine)"""
+    if CFG["tts_engine"] == "elevenlabs":
+        pcm = await asyncio.to_thread(elevenlabs_synth_pcm, text)
+        if pcm:
+            return pcm, f"ElevenLabs ({CFG['elevenlabs_model']})"
     if CFG["tts_engine"] == "vieneu":
         pcm = await asyncio.to_thread(vieneu_synth_pcm, text)
         if pcm:
@@ -54,13 +59,17 @@ async def _iterate_in_thread(gen_fn: Callable[[str, threading.Event], Iterator[b
 async def stream_clause_pcm(text: str) -> AsyncIterator[tuple[bytes, str, bool]]:
     """
     Tổng hợp 1 mệnh đề, trả dần từng mẩu (pcm 16kHz, tên engine, có_phải_stream).
-    VieNeu + bật "phát dần": nhiều mẩu nhỏ ngay khi tạo ra. Còn lại (Edge/gTTS, hoặc VieNeu stream lỗi
+    VieNeu / ElevenLabs + bật "phát dần": nhiều mẩu nhỏ ngay khi tạo ra. Còn lại (Edge/gTTS, hoặc stream lỗi
     trước khi ra mẩu nào): 1 mẩu duy nhất chứa cả mệnh đề.
     """
-    if CFG["tts_engine"] == "vieneu" and CFG["tts_stream"]:
-        name = f"VieNeu ({CFG['vieneu_voice']}, stream)"
+    engine = CFG["tts_engine"]
+    if CFG["tts_stream"] and engine in ("vieneu", "elevenlabs"):
+        if engine == "vieneu":
+            gen_fn, name = vieneu_stream_pcm, f"VieNeu ({CFG['vieneu_voice']}, stream)"
+        else:
+            gen_fn, name = elevenlabs_stream_pcm, f"ElevenLabs ({CFG['elevenlabs_model']}, stream)"
         got_any = False
-        async for pcm in _iterate_in_thread(vieneu_stream_pcm, text):
+        async for pcm in _iterate_in_thread(gen_fn, text):
             got_any = True
             yield pcm, name, True
         if got_any:

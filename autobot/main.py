@@ -52,7 +52,10 @@ def run() -> None:
     logging.getLogger("uvicorn.access").addFilter(EndpointFilter())
     key = _warm_up()
 
-    tts_info = f"VieNeu ({CFG['vieneu_voice']} 48kHz)" if CFG["tts_engine"] == "vieneu" else f"Edge-TTS ({CFG['edge_voice']})"
+    tts_info = {
+        "vieneu": f"VieNeu ({CFG['vieneu_voice']} 48kHz)",
+        "elevenlabs": f"ElevenLabs ({CFG['elevenlabs_model']}, voice {CFG['elevenlabs_voice']})",
+    }.get(CFG["tts_engine"], f"Edge-TTS ({CFG['edge_voice']})")
     if not CFG["tts_output"]:
         tts_info = f"TẮT - chỉ trả lời bằng chữ (bật lại trên Dashboard | engine: {tts_info})"
     api_status = f"ĐÃ KẾT NỐI GEMINI API ({CFG['gemini_model']} - Streaming Clause TTS)" if key else "CHƯA ĐIỀN GEMINI_API_KEY"

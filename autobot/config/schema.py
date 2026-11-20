@@ -3,6 +3,8 @@ from typing import Any, Dict, List
 
 from autobot.config import defaults as d
 from autobot.config.prompts import SYSTEM_INSTRUCTION
+from autobot.tts.elevenlabs_engine import MODEL_OPTIONS as _EL_MODELS
+from autobot.tts.elevenlabs_engine import fetch_voice_options as _el_voice_options
 from autobot.tts.voices import vieneu_voice_options
 
 G_TTS = "🔊 Loa & giọng đọc"
@@ -16,11 +18,30 @@ SETTINGS_SCHEMA: List[Dict[str, Any]] = [
     {"group": G_TTS, "key": "tts_output", "type": "bool", "default": d.TTS_OUTPUT_DEFAULT,
      "label": "Phát giọng đọc ra loa",
      "help": "Tắt = chỉ trả lời bằng chữ (Dashboard + OLED), phản hồi nhanh hơn ~4s."},
-    {"group": G_TTS, "key": "tts_engine", "type": "select", "default": d.TTS_ENGINE if d.TTS_ENGINE in ("vieneu", "edge_tts") else "vieneu",
+    {"group": G_TTS, "key": "tts_engine", "type": "select", "default": d.TTS_ENGINE if d.TTS_ENGINE in ("vieneu", "edge_tts", "elevenlabs") else "vieneu",
      "label": "Bộ tổng hợp giọng",
-     "options": [["vieneu", "VieNeu (chạy trên máy, giọng tự nhiên)"], ["edge_tts", "Edge-TTS (Microsoft, cần Internet)"]]},
+     "options": [["vieneu", "VieNeu (chạy trên máy, giọng tự nhiên)"], ["edge_tts", "Edge-TTS (Microsoft, cần Internet)"],
+                 ["elevenlabs", "ElevenLabs (cloud, cần ELEVENLABS_API_KEY, tính phí theo ký tự)"]]},
+    {"group": G_TTS, "key": "elevenlabs_voice", "type": "select", "default": d.ELEVENLABS_VOICE_ID,
+     "label": "Giọng ElevenLabs", "options": _el_voice_options(d.ELEVENLABS_VOICE_ID),
+     "help": "Lấy từ tài khoản ElevenLabs lúc khởi động server (gồm giọng clone / Voice Library đã thêm). "
+             "Thêm giọng mới trên elevenlabs.io thì khởi động lại server để hiện ở đây."},
+    {"group": G_TTS, "key": "elevenlabs_model", "type": "select",
+     "default": d.ELEVENLABS_MODEL if d.ELEVENLABS_MODEL in [m[0] for m in _EL_MODELS] else "eleven_flash_v2_5",
+     "label": "Model ElevenLabs", "options": _EL_MODELS},
+    {"group": G_TTS, "key": "elevenlabs_stability", "type": "range", "default": 0.5, "min": 0, "max": 1, "step": 0.05,
+     "label": "ElevenLabs — Stability",
+     "help": "Thấp: biểu cảm, dao động hơn. Cao: đều, ổn định. Model v3 chỉ nhận 0 / 0.5 / 1."},
+    {"group": G_TTS, "key": "elevenlabs_similarity", "type": "range", "default": 0.75, "min": 0, "max": 1, "step": 0.05,
+     "label": "ElevenLabs — Similarity", "help": "Bám sát giọng gốc bao nhiêu. Quá cao có thể kéo theo tạp âm của mẫu."},
+    {"group": G_TTS, "key": "elevenlabs_style", "type": "range", "default": 0.0, "min": 0, "max": 1, "step": 0.05,
+     "label": "ElevenLabs — Style exaggeration", "help": "Tăng phong cách giọng gốc; > 0 làm chậm tổng hợp. Để 0 cho hội thoại."},
+    {"group": G_TTS, "key": "elevenlabs_speed", "type": "range", "default": 1.0, "min": 0.7, "max": 1.2, "step": 0.05, "unit": "×",
+     "label": "ElevenLabs — Tốc độ đọc"},
+    {"group": G_TTS, "key": "elevenlabs_speaker_boost", "type": "bool", "default": True,
+     "label": "ElevenLabs — Speaker boost", "help": "Tăng độ giống giọng gốc, thêm chút độ trễ."},
     {"group": G_TTS, "key": "tts_stream", "type": "bool", "default": True,
-     "label": "Phát dần khi đang tổng hợp (VieNeu v3 Turbo stream)",
+     "label": "Phát dần khi đang tổng hợp (VieNeu v3 Turbo / ElevenLabs stream)",
      "help": "Bật: loa cất tiếng sau ~0.4s tổng hợp thay vì chờ xong cả câu (1-3s). Tắt: tổng hợp trọn từng câu rồi mới phát."},
     {"group": G_TTS, "key": "vieneu_voice", "type": "select", "default": d.TTS_VOICE,
      "label": "Giọng VieNeu", "options": vieneu_voice_options(d.TTS_VOICE)},
