@@ -44,6 +44,10 @@ def _warm_up() -> str:
         prune_recordings()  # dọn bản ghi cũ ngay khi khởi động
     except Exception:
         pass
+    # Model đoán giới tính (xưng anh/chị): nạp ở nền, lần đầu tải ~63MB, không chặn khởi động
+    if CFG["gender_detect"]:
+        from autobot.audio.gender import preload_in_background
+        preload_in_background()
     # Chỉ nạp sẵn VieNeu khi bật giọng đọc (tắt thì khởi động nhanh hơn ~15-25s; vẫn nạp muộn nếu kết nối nào xin tts=on)
     if CFG["tts_engine"] == "vieneu" and CFG["tts_output"]:
         try:

@@ -17,6 +17,7 @@ G_DBG = "🩺 Chẩn đoán"
 S_COMMON = "Chung"
 S_EL = "Giọng ElevenLabs"
 S_PLAY = "Phát ra loa"
+S_VOICE = "Xưng hô theo giọng"
 
 _TTS_RATES = ("-20%", "-10%", "+0%", "+10%", "+20%", "+30%")
 
@@ -113,6 +114,21 @@ SETTINGS_SCHEMA: List[Dict[str, Any]] = [
      "label": "Số lượt hội thoại AI ghi nhớ",
      "help": "Ngữ cảnh gắn theo thiết bị: ESP32 mất kết nối rồi vào lại vẫn nhớ. Không nói gì 30 phút thì bắt đầu cuộc trò chuyện mới."},
 
+    # --- Xưng hô theo giọng ---
+    {"group": G_AI, "section": S_VOICE, "key": "gender_detect", "type": "bool", "default": True,
+     "label": "Xưng anh / chị theo giọng người nói",
+     "help": "Mỗi lượt, server đoán nam/nữ từ 3s to nhất của câu nói (model ECAPA chạy trên máy, không gọi API, ~0.1s) "
+             "rồi gửi ghi chú cho AI. Chưa chắc thì xưng \"bạn\". Lần đầu tải model ~63MB."},
+    {"group": G_AI, "section": S_VOICE, "show_if": {"gender_detect": [True]},
+     "key": "gender_female_threshold", "type": "range", "default": 0.9, "min": 0.5, "max": 0.99, "step": 0.01,
+     "label": "Ngưỡng coi là nữ (P nữ ≥)",
+     "help": "Model hay chấm giọng nam tiếng Việt lên 0.5-0.8 nên ngưỡng nữ để cao. Log GENDER ghi P nữ từng lượt để hiệu chỉnh."},
+    {"group": G_AI, "section": S_VOICE, "show_if": {"gender_detect": [True]},
+     "key": "gender_male_threshold", "type": "range", "default": 0.5, "min": 0.05, "max": 0.9, "step": 0.01,
+     "label": "Ngưỡng coi là nam (P nữ <)",
+     "help": "Giữa hai ngưỡng thì xưng \"bạn\". Nâng lên 0.8 để bắt thêm giọng nam (đúng ~98% trên dữ liệu thử), "
+             "nhưng giọng nữ qua mic ESP32 có thể bị gọi nhầm là \"anh\"."},
+
     # --- DxAI ---
     {"group": G_AI, "section": "DxAI", "show_if": {"ai_provider": ["dxai"]},
      "key": "dxai_api_key", "type": "secret", "secret": "DXAI_API_KEY", "label": "Khóa API",
@@ -143,6 +159,14 @@ SETTINGS_SCHEMA: List[Dict[str, Any]] = [
      "label": "Lời nhắc hệ thống (tính cách & cách trả lời)",
      "help": "Áp dụng từ lượt nói tiếp theo. Nên giữ yêu cầu trả lời ngắn để giọng đọc nhanh."},
 
+    {"group": G_VAD, "key": "stt_engine", "type": "select", "default": d.STT_ENGINE if d.STT_ENGINE in ("google", "elevenlabs") else "google",
+     "label": "Bộ nhận dạng giọng nói (giọng → chữ)",
+     "options": [["google", "Google — miễn phí, không cần khóa"], ["elevenlabs", "ElevenLabs Scribe — cloud, trả phí"]],
+     "help": "ElevenLabs dùng chung khóa ElevenLabs ở nhóm Loa & giọng đọc (khóa cần quyền Speech to Text). "
+             "Scribe lỗi / thiếu khóa thì tự dùng Google cho lượt đó."},
+    {"group": G_VAD, "show_if": {"stt_engine": ["elevenlabs"]},
+     "key": "elevenlabs_stt_model", "type": "select", "default": "scribe_v2", "label": "Model Scribe",
+     "options": [["scribe_v2", "Scribe v2 — mặc định"], ["scribe_v3", "Scribe v3 — mới hơn"]]},
     {"group": G_VAD, "key": "stt_language", "type": "select", "default": "vi-VN",
      "label": "Ngôn ngữ nhận dạng giọng nói",
      "options": [["vi-VN", "Tiếng Việt"], ["en-US", "English (US)"]]},

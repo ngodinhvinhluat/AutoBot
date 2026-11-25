@@ -242,7 +242,7 @@ async function refresh() {
     if (data.logs.length > 0) {
       document.getElementById('logs').innerHTML = data.logs.slice().reverse().map(l =>
         `<div class="msg">
-          <div class="small muted">[${esc(l.time)}] Lượt #${esc(l.turn || '1')} (${esc(l.latency)})</div>
+          <div class="small muted">[${esc(l.time)}] Lượt #${esc(l.turn || '1')} (${esc(l.latency)})${l.voice ? ' · Giọng ' + esc(l.voice) : ''}</div>
           <div>🧑 <b>Bạn:</b> ${esc(l.user)}</div>
           <div style="color:var(--accent);margin-top:4px">🤖 <b>AI:</b> ${esc(l.ai)}</div>
         </div>`

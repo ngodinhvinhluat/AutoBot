@@ -1,23 +1,24 @@
-"""Xử lý trọn 1 lượt nói: lưu WAV chẩn đoán -> DSP + STT -> (làm mới ngữ cảnh nếu cần) -> pipeline AI + TTS."""
+"""Xử lý trọn 1 lượt nói: lưu WAV chẩn đoán -> DSP + STT (song song: đoán giới tính) -> (làm mới ngữ cảnh nếu cần) -> pipeline AI + TTS."""
 import asyncio
 import time
 from dataclasses import dataclass
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from fastapi import WebSocket
 
 from autobot.audio.diagnostics import save_turn_wav
-from autobot.audio.dsp import pcm_to_wav_bytes
+from autobot.audio.gender import GenderGuess, ai_hint, detect_gender_async
 from autobot.audio.vad import CapturedSpeech
 from autobot.conversation.pipeline import stream_ai_and_tts_clauses
 from autobot.conversation.sessions import reset_session_if_stale
 from autobot.core.audio_format import BYTES_PER_SECOND
 from autobot.core.logger import write_log
-from autobot.stt.google_stt import speech_to_text
+from autobot.stt.recognizer import transcribe
 from autobot.tts.playback import PacedPcmSender, boost_tts_pcm
 from autobot.tts.synthesizer import synth_clause_pcm
 
 MIN_TURN_SECONDS = 0.35
+GENDER_WAIT_SECONDS = 0.5  # chờ thêm tối đa sau khi STT xong
 NOT_HEARD_SHORT = "Mình chưa nghe rõ, bạn nói lại nhé."
 
 
@@ -45,15 +46,18 @@ async def process_turn(ctx: TurnContext, speech: CapturedSpeech) -> None:
     await ws.send_text("START_OF_TTS")
 
     t_stt = time.perf_counter()
-    wav_bytes = await asyncio.to_thread(pcm_to_wav_bytes, speech.pcm)
-    user_text = await asyncio.to_thread(speech_to_text, wav_bytes)
+    # Đoán giới tính chạy SONG SONG với STT trên âm thanh gốc (~0.1s, STT mất 0.5-2s nên không thêm độ trễ)
+    gender_task = asyncio.create_task(detect_gender_async(speech.pcm))
+    user_text, stt_name = await asyncio.to_thread(transcribe, speech.pcm)
     stt_elapsed = time.perf_counter() - t_stt
 
     if not user_text:
+        gender_task.cancel()
         await _handle_no_text(ctx, speech, stt_elapsed)
         return
 
-    write_log("STT_DONE", f"Nhận diện giọng nói trong {stt_elapsed:.2f}s -> \"{user_text}\"")
+    write_log("STT_DONE", f"Nhận diện giọng nói ({stt_name}) trong {stt_elapsed:.2f}s -> \"{user_text}\"")
+    guess = await _await_gender(gender_task)
     # Gửi câu đã nhận diện xuống thiết bị (ESP32 hiển thị lên OLED "Bạn: ...")
     await ws.send_text(f"USER:{user_text}")
 
@@ -68,8 +72,25 @@ async def process_turn(ctx: TurnContext, speech: CapturedSpeech) -> None:
         turn_start_time=turn_start_time,
         tts_enabled=ctx.tts_enabled,
         send_lead=ctx.send_lead,
+        ai_hint=ai_hint(guess),
+        voice_note=guess.note() if guess else "",
     )
     await ws.send_text("END_OF_TTS")
+
+
+async def _await_gender(task: "asyncio.Task[Optional[GenderGuess]]") -> Optional[GenderGuess]:
+    """Kết quả đoán giới tính; chưa xong sau GENDER_WAIT_SECONDS (máy chậm) thì bỏ qua cho lượt này"""
+    try:
+        guess = await asyncio.wait_for(task, timeout=GENDER_WAIT_SECONDS)
+    except asyncio.TimeoutError:
+        write_log("GENDER", f"Đoán giới tính chưa xong sau {GENDER_WAIT_SECONDS}s khi STT đã xong -> lượt này không xưng hô theo giọng")
+        return None
+    except Exception as e:
+        write_log("GENDER", f"Lỗi đoán giới tính: {e}")
+        return None
+    if guess is not None:
+        write_log("GENDER", f"Giọng {guess.note()} | đoạn {guess.seconds:.1f}s, {guess.ms:.0f} ms")
+    return guess
 
 
 async def _handle_no_text(ctx: TurnContext, speech: CapturedSpeech, stt_elapsed: float) -> None:

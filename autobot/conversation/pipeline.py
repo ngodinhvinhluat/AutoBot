@@ -57,13 +57,18 @@ async def stream_ai_and_tts_clauses(
     turn_start_time: float,
     tts_enabled: bool = True,
     send_lead: float = TTS_SEND_LEAD_DEFAULT,
+    ai_hint: str = "",
+    voice_note: str = "",
 ) -> None:
+    """ai_hint: ghi chú (xưng hô theo giọng) chỉ gửi kèm câu nói cho AI; log / Dashboard / bộ Nội bộ dùng câu gốc"""
     turn_no = session_state.get("turn_count", 0) + 1
     session_state["turn_count"] = turn_no
     session_state["last_active"] = time.time()
 
     write_log("USER_SPEECH", f"Lượt #{turn_no} | Bạn nói: \"{user_text}\"")
     conv_entry = history.add_turn(turn_no, user_text)
+    if voice_note:
+        conv_entry["voice"] = voice_note
 
     clause_queue: asyncio.Queue[Optional[str]] = asyncio.Queue()
     audio_queue: asyncio.Queue[Optional[ClauseAudio]] = asyncio.Queue()
@@ -215,7 +220,8 @@ async def stream_ai_and_tts_clauses(
     # Tầng 1: sinh câu trả lời theo nhà cung cấp chọn trên Dashboard (DxAI / Gemini); thiếu khóa / lỗi -> bộ Nội bộ
     provider, api_key, problem = providers.resolve()
     if provider is not None:
-        chat = provider.make_turn(api_key, session_state, user_text)
+        ai_text = f"{ai_hint}\n{user_text}" if ai_hint else user_text
+        chat = provider.make_turn(api_key, session_state, ai_text)
         try:
             await asyncio.wait_for(chat.stream_clauses(emit), timeout=GEMINI_TURN_TIMEOUT_SECONDS)
             if not emitted_any:

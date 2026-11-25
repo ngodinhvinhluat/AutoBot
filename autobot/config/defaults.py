@@ -52,6 +52,9 @@ VAD_START_FACTOR = 2.5           # Bắt đầu thu khi RMS gói >= 2.5 x nền 
 VAD_CONTINUE_FACTOR = 1.6        # Coi là còn nói khi RMS làm mượt >= 1.6 x nền ồn
 VAD_MAX_SPEECH_SECONDS = 12.0    # Cắt cưỡng bức nếu 1 câu kéo dài quá lâu (phòng quá ồn)
 
+# --- STT: "google" (miễn phí) hoặc "elevenlabs" (Scribe, dùng chung ELEVENLABS_API_KEY). Ghi đè: STT_ENGINE trong .env
+STT_ENGINE = os.environ.get("STT_ENGINE", "google").strip().lower()
+
 # Khử ù điện lưới 50Hz (các hài 100..1000Hz) trước khi gửi STT.
 # TẮT: thử trên bản ghi thật, bật notch làm STT tệ hơn ("cuộc sống chiên cá" thay vì "Tôi cần chiên cá").
 # Ù tần thấp đã được bộ lọc thông cao 150Hz trên ESP32 xử lý.
