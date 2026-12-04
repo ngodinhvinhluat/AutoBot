@@ -11,6 +11,7 @@
     <div class="topbar">
       <h1>🎧 AutoBot — Bảng điều khiển đàm thoại giọng nói</h1>
       <div class="topactions">
+        <button class="secondary" onclick="openVoiceSettings()" title="Cài đặt giọng nói: đăng ký người quen qua giọng">⚙️ Cài đặt</button>
         <button class="secondary" onclick="openChangePassword()">🔐 Đổi mật khẩu</button>
         <button class="secondary" onclick="logout()">↪ Đăng xuất</button>
       </div>
@@ -25,6 +26,22 @@
       <h3>📟 Thiết bị đang kết nối</h3>
       <div id="devices" class="muted">Đang tải...</div>
       <div class="small muted legend" style="margin-top:6px">Thanh mức mic:<i style="background:#4ade80"></i>mức hiện tại<i style="background:var(--muted)"></i>nền ồn<i style="background:var(--warn)"></i>ngưỡng duy trì câu<i style="background:var(--bad)"></i>ngưỡng bắt đầu thu</div>
+    </div>
+
+    <div class="card" id="cameraCard">
+      <h3>📷 Camera & khuôn mặt</h3>
+      <div id="cameras" class="muted">Đang tải...</div>
+      <div class="enroll">
+        <div class="enrollrow">
+          <input type="text" id="faceName" maxlength="60" placeholder="Tên (VD: Luật)" autocomplete="off"/>
+          <input type="text" id="faceCall" maxlength="60" placeholder="AI gọi là (VD: anh Luật)" list="callHints" autocomplete="off"/>
+          <label class="button secondary" title="Chọn ảnh chụp chính diện, rõ mặt">🖼️ Đăng ký từ ảnh<input type="file" id="facePhoto" accept="image/*" hidden/></label>
+        </div>
+        <datalist id="callHints"></datalist>
+        <div class="small muted">Nhập tên + cách gọi, đứng trước camera rồi bấm <b>📸 Lưu khuôn mặt này</b> ở camera tương ứng (hoặc chọn ảnh).
+          Tên đã có thì thêm mẫu cho người đó — nên lưu 3-5 mẫu ở các góc mặt, ánh sáng khác nhau. Server chỉ lưu vector đặc trưng, không lưu ảnh.</div>
+      </div>
+      <div id="people" class="people"></div>
     </div>
 
     <div class="card">
@@ -69,6 +86,33 @@
         <button type="submit" id="pwBtn">Đổi mật khẩu</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="voiceDialog" class="card" aria-labelledby="voiceTitle">
+    <div class="vdlg">
+      <div class="vhead">
+        <h3 id="voiceTitle">⚙️ Cài đặt giọng nói</h3>
+        <button type="button" class="secondary icon" title="Đóng (Esc)" aria-label="Đóng" onclick="closeVoiceSettings()">✕</button>
+      </div>
+      <div id="voiceStatus" class="vstatus small muted">Đang tải...</div>
+
+      <h4>👥 Người đã đăng ký</h4>
+      <div id="voicePeople" class="muted small">Đang tải...</div>
+
+      <h4 class="vsub">🎙️ Lượt nói gần đây <button type="button" class="secondary vreload" onclick="loadVoices(true)">↻ Tải lại</button></h4>
+      <div class="small muted">Nói vài câu với robot như bình thường, rồi tick các lượt là của cùng một người và gán tên. Mỗi lượt thành 1 mẫu — nên có 3-5 mẫu ở các câu khác nhau.
+        Danh sách chỉ giữ trong bộ nhớ (tối đa 30 lượt), mất khi khởi động lại server.</div>
+      <div id="voiceTurns" class="vturns muted small">Đang tải...</div>
+      <div class="enrollrow vassign">
+        <input type="text" id="voiceName" maxlength="60" placeholder="Tên (VD: Luật)" list="voiceNameHints" autocomplete="off"/>
+        <input type="text" id="voiceCall" maxlength="60" placeholder="AI gọi là (VD: anh Luật)" list="callHints" autocomplete="off"/>
+        <button type="button" id="voiceAssign" onclick="assignVoiceTurns()">Gán các lượt đã chọn</button>
+      </div>
+      <datalist id="voiceNameHints"></datalist>
+
+      <div class="vprivacy small muted">🔒 Chỉ lưu <b>dấu giọng</b> (một dãy số đặc trưng), không lưu âm thanh. Chỉ đăng ký khi người đó đồng ý; xóa được bất cứ lúc nào ở bảng trên.
+        Dùng để AI xưng hô cho đúng, <b>không</b> dùng để xác thực — phát lại bản ghi âm là qua mặt được.</div>
+    </div>
   </dialog>
 
   <script src="static/dashboard.js"></script>

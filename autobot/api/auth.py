@@ -1,7 +1,7 @@
 """
 Đăng nhập Dashboard: trang /login, API /api/auth/*, và middleware chặn trang + API khi chưa đăng nhập.
 
-KHÔNG chặn: /ws/audio (ESP32 / client PC kết nối âm thanh), /static/*, /healthz (k8s probe), /login, /api/auth/*.
+KHÔNG chặn: /ws/audio, /ws/camera (thiết bị, kiểm bằng mã kết nối thiết bị), /static/*, /healthz (k8s probe), /login, /api/auth/*.
 """
 import os
 from typing import Any

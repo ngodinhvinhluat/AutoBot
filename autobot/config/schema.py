@@ -11,6 +11,7 @@ G_DEV = "📟 Kết nối thiết bị"
 G_TTS = "🔊 Loa & giọng đọc"
 G_AI = "🤖 Trí tuệ nhân tạo"
 G_VAD = "🎙️ Nghe & ngắt câu (VAD / STT)"
+G_CAM = "📷 Camera & khuôn mặt"
 G_DBG = "🩺 Chẩn đoán"
 
 # Tiêu đề phụ trong nhóm (section) + điều kiện hiện (show_if: {key: [giá trị...]}) — Dashboard ẩn control không áp dụng
@@ -128,6 +129,28 @@ SETTINGS_SCHEMA: List[Dict[str, Any]] = [
      "label": "Ngưỡng coi là nam (P nữ <)",
      "help": "Giữa hai ngưỡng thì xưng \"bạn\". Nâng lên 0.8 để bắt thêm giọng nam (đúng ~98% trên dữ liệu thử), "
              "nhưng giọng nữ qua mic ESP32 có thể bị gọi nhầm là \"anh\"."},
+    {"group": G_AI, "section": S_VOICE, "key": "speaker_recognition", "type": "bool", "default": True,
+     "label": "Nhận ra người quen qua giọng nói",
+     "help": "Đăng ký ở ⚙️ Cài đặt (góc trên). Giọng khớp người đã đăng ký -> AI gọi theo cách gọi của người đó; "
+             "không khớp -> xưng anh/chị theo giọng như trên. Chỉ lưu dấu giọng, không lưu âm thanh. Lần đầu tải model ~84MB. "
+             "Không dùng để xác thực: phát lại bản ghi âm là qua mặt được."},
+    {"group": G_AI, "section": S_VOICE, "show_if": {"speaker_recognition": [True]},
+     "key": "speaker_match_threshold", "type": "range", "default": 0.55, "min": 0.4, "max": 0.9, "step": 0.01,
+     "label": "Ngưỡng nhận là người quen (điểm giống ≥)",
+     "help": "Thấp: dễ nhận ra hơn nhưng người lạ dễ bị gọi nhầm tên. Cao: chắc hơn nhưng hay \"không nhận ra\". "
+             "Đo trên mic ESP32 thật: đúng người 0.57-0.80, người khác / tiếng nền tối đa ~0.54. "
+             "Log VOICE ghi điểm từng lượt để hiệu chỉnh."},
+    {"group": G_AI, "section": S_VOICE, "show_if": {"speaker_recognition": [True]},
+     "key": "speaker_margin", "type": "range", "default": 0.1, "min": 0.0, "max": 0.3, "step": 0.01,
+     "label": "Cách biệt tối thiểu với người giống thứ hai",
+     "help": "Hai người giọng gần nhau thì không đoán bừa. Đo thử: 0.10 giảm người lạ bị nhận nhầm từ ~50% xuống ~10%."},
+    {"group": G_AI, "section": S_VOICE, "show_if": {"speaker_recognition": [True]},
+     "key": "speaker_voice_enroll", "type": "bool", "default": True,
+     "label": "Cho tự đăng ký bằng lời nói",
+     "help": "AI (DxAI / Gemini) tự hiểu khi người nói muốn được nhớ giọng (nói kiểu gì cũng được) hoặc người lạ tự giới "
+             "thiệu tên -> nhớ giọng câu đó và tự gom thêm 3 câu kế tiếp cùng giọng; muốn quên -> xóa. "
+             "Tên đã có mà giọng không khớp thì từ chối (chống người khác ghi đè). Bộ Nội bộ không hỗ trợ. "
+             "Tắt nếu robot đặt ở nơi đông người lạ."},
 
     # --- DxAI ---
     {"group": G_AI, "section": "DxAI", "show_if": {"ai_provider": ["dxai"]},
@@ -162,8 +185,11 @@ SETTINGS_SCHEMA: List[Dict[str, Any]] = [
     {"group": G_VAD, "key": "stt_engine", "type": "select", "default": d.STT_ENGINE if d.STT_ENGINE in ("google", "elevenlabs") else "google",
      "label": "Bộ nhận dạng giọng nói (giọng → chữ)",
      "options": [["google", "Google — miễn phí, không cần khóa"], ["elevenlabs", "ElevenLabs Scribe — cloud, trả phí"]],
-     "help": "ElevenLabs dùng chung khóa ElevenLabs ở nhóm Loa & giọng đọc (khóa cần quyền Speech to Text). "
-             "Scribe lỗi / thiếu khóa thì tự dùng Google cho lượt đó."},
+     "help": "ElevenLabs dùng khóa STT riêng bên dưới; để trống thì dùng chung khóa ElevenLabs ở nhóm Loa & giọng đọc "
+             "(khóa cần quyền Speech to Text). Scribe lỗi / thiếu khóa thì tự dùng Google cho lượt đó."},
+    {"group": G_VAD, "show_if": {"stt_engine": ["elevenlabs"]},
+     "key": "elevenlabs_stt_api_key", "type": "secret", "secret": "ELEVENLABS_STT_API_KEY", "label": "Khóa API ElevenLabs cho STT",
+     "help": "Không bắt buộc. Khóa có quyền Speech to Text (elevenlabs.io > Developers > API Keys). Trống = dùng chung khóa TTS."},
     {"group": G_VAD, "show_if": {"stt_engine": ["elevenlabs"]},
      "key": "elevenlabs_stt_model", "type": "select", "default": "scribe_v2", "label": "Model Scribe",
      "options": [["scribe_v2", "Scribe v2 — mặc định"], ["scribe_v3", "Scribe v3 — mới hơn"]]},
@@ -192,6 +218,24 @@ SETTINGS_SCHEMA: List[Dict[str, Any]] = [
     {"group": G_VAD, "key": "hum_notch", "type": "bool", "default": d.HUM_NOTCH_ENABLED,
      "label": "Khử ù điện lưới 50Hz trước khi nhận dạng",
      "help": "Thử trên bản ghi thật: bật làm nhận dạng KÉM hơn. Chỉ bật để so sánh."},
+    {"group": G_VAD, "key": "stt_bandpass", "type": "bool", "default": d.STT_BANDPASS_ENABLED,
+     "label": "Lọc thông dải 300-3400Hz trước khi nhận dạng",
+     "help": "Tắt (khuyến nghị): gửi âm đủ dải, chỉ chặn tần dưới 80Hz — giữ phụ âm s/x, ch/tr. "
+             "Bật = cách cũ (cắt như điện thoại), chỉ để so sánh. Ngắt câu (VAD) luôn dùng bộ lọc này, không đổi."},
+
+    {"group": G_CAM, "key": "face_recognition", "type": "bool", "default": True,
+     "label": "Nhận diện khuôn mặt từ camera",
+     "help": "Camera (face_client.py trên PC / Pi cạnh robot) gửi ảnh mặt đã cắt lên /ws/camera. Nhận ra người đã đăng ký "
+             "-> AI gọi theo tên (ưu tiên hơn đoán anh/chị theo giọng). Model YuNet + SFace chạy trên máy, lần đầu tải ~37MB."},
+    {"group": G_CAM, "show_if": {"face_recognition": [True]},
+     "key": "face_match_threshold", "type": "range", "default": 0.36, "min": 0.25, "max": 0.7, "step": 0.01,
+     "label": "Ngưỡng coi là cùng người (cosine ≥)",
+     "help": "OpenCV khuyến nghị 0.363. Gọi nhầm người khác -> tăng lên; người quen hay bị coi là người lạ -> giảm hoặc "
+             "đăng ký thêm mẫu. Điểm từng khung hình hiện ở mục Camera bên dưới."},
+    {"group": G_CAM, "show_if": {"face_recognition": [True]},
+     "key": "face_fresh_seconds", "type": "range", "default": 5, "min": 2, "max": 30, "step": 1, "unit": "s",
+     "label": "Dùng kết quả camera trong",
+     "help": "Lúc bắt đầu trả lời, server bỏ phiếu trên các khung hình trong khoảng này để biết ai đang đứng trước robot."},
 
     {"group": G_DBG, "key": "debug_save_wav", "type": "bool", "default": d.DEBUG_SAVE_TURN_WAV,
      "label": "Lưu WAV gốc mỗi lượt nói (thư mục recordings/)"},

@@ -3,6 +3,7 @@ import time
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from autobot.ai.gemini_client import get_gemini_client
+from autobot.ai.reply_tags import ReplyTagFilter
 from autobot.config.store import CFG
 from autobot.conversation.clauses import extract_ready_clause
 
@@ -13,13 +14,17 @@ class GeminiChatTurn:
     stream_clauses() có thể bị hủy giữa chừng (timeout) -> phần đã nói vẫn giữ trong reply_texts để lưu ngữ cảnh.
     """
 
-    def __init__(self, api_key: str, session_state: Dict[str, Any], user_text: str) -> None:
+    def __init__(self, api_key: str, session_state: Dict[str, Any], user_text: str, hint: str = "") -> None:
+        """hint: ghi chú hệ thống chỉ gửi kèm lượt này; ngữ cảnh lưu lại chỉ giữ câu nói gốc"""
         from google.genai import types
 
         self._types = types
         self.api_key = api_key
         self.history: List[Any] = session_state.setdefault("gemini_contents", [])
         self.user_content = types.Content(role="user", parts=[types.Part(text=user_text)])
+        prompt = f"{hint}\n{user_text}" if hint else user_text
+        self.prompt_content = types.Content(role="user", parts=[types.Part(text=prompt)])
+        self.tag_filter = ReplyTagFilter()
         self.reply_texts: List[str] = []
         self.first_text: Optional[float] = None
         self.chunks = 0
@@ -33,7 +38,7 @@ class GeminiChatTurn:
             thinking_config=types.ThinkingConfig(thinking_level=CFG["gemini_thinking"]),
         )
         stream = await client.aio.models.generate_content_stream(
-            model=CFG["gemini_model"], contents=[*self.history, self.user_content], config=config,
+            model=CFG["gemini_model"], contents=[*self.history, self.prompt_content], config=config,
         )
         buffer = ""
         async for chunk in stream:
@@ -42,6 +47,7 @@ class GeminiChatTurn:
                 for part in (cand.content.parts if cand.content else None) or []:
                     if part.text and not part.thought:
                         piece += part.text
+            piece = self.tag_filter.feed(piece)  # thẻ [[...]] không đọc ra loa
             if not piece:
                 continue
             self.chunks += 1
@@ -60,6 +66,7 @@ class GeminiChatTurn:
                     break
                 self.reply_texts.append(clause)
                 await emit(clause)
+        buffer += self.tag_filter.flush()
         if buffer.strip():
             self.reply_texts.append(buffer.strip())
             await emit(buffer.strip())

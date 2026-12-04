@@ -31,3 +31,12 @@ deploy-k3s.local.psd1
 # Rac / ban sao cuc bo
 autobot/env.zip
 nul
+
+# Khuon mat da dang ky (vector dac trung)
+faces.json
+.face_models/
+# Giong noi da dang ky (dau giong)
+voices.json
+
+# Anh chup / log trinh duyet khi thu bang Playwright
+.playwright-mcp/

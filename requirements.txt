@@ -15,3 +15,5 @@ requests
 # Đoán giới tính người nói (autobot/audio/gender.py). vieneu đã kéo theo, khai rõ để không phụ thuộc ngầm
 onnxruntime
 huggingface_hub
+# Nhận diện khuôn mặt (autobot/vision): YuNet + SFace qua cv2.FaceDetectorYN / FaceRecognizerSF
+opencv-python-headless

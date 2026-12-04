@@ -8,50 +8,31 @@ Tham số URL:
   buf=<bytes>      dung lượng bộ đệm loa của thiết bị (quyết định gửi trước bao nhiêu giây)
   dev=<id>         mã thiết bị (MAC) để giữ ngữ cảnh khi kết nối lại
   token=<mã>       mã kết nối thiết bị (bắt buộc khi đã đặt DEVICE_TOKEN trên Dashboard / .env)
-Thiết bị nhận: "START_OF_TTS", "USER:<chữ>", "AI:<chữ>", PCM/MP3 bytes, "END_OF_TTS".
+Thiết bị nhận: "START_OF_TTS", "USER:<chữ>", "AI:<chữ>", "VOL:<0-100>", PCM/MP3 bytes, "END_OF_TTS".
+Thiết bị gửi: PCM mic, "END_OF_SPEECH", "VOL:<0-100>" (báo mức âm lượng loa hiện tại khi vừa kết nối).
 """
 import asyncio
 import contextlib
-import hmac
-import time
-from typing import Dict, Optional
+from typing import Optional
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
+from autobot.api.device_auth import device_token_ok, reject
 from autobot.audio.diagnostics import RxRateMonitor
 from autobot.audio.vad import CapturedSpeech, VoiceActivityDetector
 from autobot.conversation.sessions import get_device_session
 from autobot.conversation.turn import TurnContext, process_turn
 from autobot.core.logger import write_log
-from autobot.core.secrets import get_secret
 from autobot.devices import registry
 from autobot.tts.playback import send_lead_for_buffer
 
 router = APIRouter()
 
 
-_REJECT_LOG_EVERY_SECONDS = 60.0
-_last_reject_log: Dict[str, float] = {}
-
-
-def _device_token_ok(websocket: WebSocket) -> bool:
-    """Đã đặt DEVICE_TOKEN (Dashboard / .env) -> thiết bị phải gửi đúng mã qua ?token= hoặc header X-Device-Token"""
-    expected = get_secret("DEVICE_TOKEN")
-    if not expected:
-        return True
-    got = websocket.query_params.get("token") or websocket.headers.get("x-device-token", "")
-    return hmac.compare_digest(got.encode(), expected.encode())
-
-
 @router.websocket("/ws/audio")
 async def audio_endpoint(websocket: WebSocket):
-    if not _device_token_ok(websocket):
-        ip = websocket.client.host if websocket.client else "?"
-        now = time.monotonic()
-        if now - _last_reject_log.get(ip, 0.0) >= _REJECT_LOG_EVERY_SECONDS:  # không để 1 thiết bị sai mã làm ngập log
-            _last_reject_log[ip] = now
-            write_log("WS_REJECT", f"⛔ Từ chối kết nối /ws/audio từ {ip}: thiếu hoặc sai mã kết nối thiết bị")
-        await websocket.close(code=1008)  # trước accept -> client nhận HTTP 403 lúc bắt tay
+    if not device_token_ok(websocket):
+        await reject(websocket, "/ws/audio")
         return
     await websocket.accept()
     q = websocket.query_params
@@ -69,7 +50,7 @@ async def audio_endpoint(websocket: WebSocket):
     device_key = q.get("dev", "").strip() or (websocket.client.host if websocket.client else "?")
 
     dev_id = id(websocket)
-    dev = registry.register(dev_id, websocket, client_addr, tts_forced, output_format, send_lead)
+    dev = registry.register(dev_id, websocket, client_addr, tts_forced, output_format, send_lead, device_key)
     session_state, restored = get_device_session(device_key)
 
     tts_info = "Giọng đọc TTS: BẬT" if registry.device_tts_enabled(dev) else "Giọng đọc TTS: TẮT - chỉ trả lời bằng chữ"
@@ -91,7 +72,8 @@ async def audio_endpoint(websocket: WebSocket):
         try:
             ctx = TurnContext(
                 websocket=websocket, session_state=session_state, output_format=output_format,
-                vad_mode=vad_mode, send_lead=send_lead, tts_enabled=registry.device_tts_enabled(dev),
+                vad_mode=vad_mode, send_lead=send_lead, tts_enabled=registry.device_tts_enabled(dev), device=dev,
+                device_key=device_key,
             )
             await process_turn(ctx, speech)
         finally:
@@ -140,8 +122,14 @@ async def audio_endpoint(websocket: WebSocket):
 
             # 2. Tín hiệu điều khiển dạng text
             elif message.get("text"):
-                if message["text"] == "END_OF_SPEECH" and not busy():
+                text = message["text"]
+                if text == "END_OF_SPEECH" and not busy():
                     start_turn(vad.flush())
+                elif text.startswith("VOL:"):
+                    # Firmware có hỗ trợ chỉnh âm lượng báo mức hiện tại -> bật nhận lệnh âm lượng bằng giọng nói
+                    with contextlib.suppress(ValueError):
+                        dev["volume"] = max(0, min(100, int(text[4:])))
+                        write_log("VOLUME", f"Thiết bị {device_key} báo âm lượng loa {dev['volume']}%")
 
     except WebSocketDisconnect:
         write_log("WS_DISCONNECT", "Thiết bị đã ngắt kết nối.")

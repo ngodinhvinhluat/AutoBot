@@ -10,12 +10,13 @@ Pipeline cuốn chiếu 3 tầng chạy song song cho 1 lượt trả lời:
 import asyncio
 import time
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from fastapi import WebSocket
 
 from autobot.ai import providers
 from autobot.ai.local_fallback import local_contextual_fallback
+from autobot.ai.reply_tags import ReplyTag
 from autobot.config.store import CFG
 from autobot.conversation import history
 from autobot.conversation.clauses import split_into_speakable_clauses
@@ -59,8 +60,17 @@ async def stream_ai_and_tts_clauses(
     send_lead: float = TTS_SEND_LEAD_DEFAULT,
     ai_hint: str = "",
     voice_note: str = "",
+    on_reply_tags: Optional[Callable[[List[ReplyTag], bool], Optional[str]]] = None,
+    on_live_tags: Optional[Callable[[List[ReplyTag]], Awaitable[None]]] = None,
 ) -> None:
-    """ai_hint: ghi chú (xưng hô theo giọng) chỉ gửi kèm câu nói cho AI; log / Dashboard / bộ Nội bộ dùng câu gốc"""
+    """
+    ai_hint: ghi chú (xưng hô theo giọng, quy tắc ghi nhớ giọng) chỉ gửi kèm câu nói cho AI ở lượt này;
+    log / Dashboard / ngữ cảnh lưu lại / bộ Nội bộ dùng câu gốc.
+    on_reply_tags(thẻ, AI đã nói gì chưa): xử lý thẻ [[...]] AI chèn trong câu trả lời (đã tách, không đọc ra);
+    trả về câu cần đọc thêm (VD từ chối lưu giọng) hoặc None.
+    on_live_tags(thẻ mới): gọi NGAY khi thẻ xuất hiện trong luồng trả lời, trước khi mệnh đề kế tiếp được đọc
+    (VD âm lượng: đổi mức trước để câu xác nhận phát ra đã ở mức mới).
+    """
     turn_no = session_state.get("turn_count", 0) + 1
     session_state["turn_count"] = turn_no
     session_state["last_active"] = time.time()
@@ -206,9 +216,24 @@ async def stream_ai_and_tts_clauses(
     sender_task = asyncio.create_task(sender())
 
     emitted_any = False
+    live_chat: Any = None   # lượt AI đang chạy -> soi thẻ mới tách được
+    live_seen = 0           # số thẻ đã chuyển cho on_live_tags
+
+    async def check_live_tags() -> None:
+        nonlocal live_seen
+        if on_live_tags is None or live_chat is None:
+            return
+        tags = live_chat.tag_filter.tags
+        if len(tags) > live_seen:
+            new, live_seen = tags[live_seen:], len(tags)
+            try:
+                await on_live_tags(new)
+            except Exception as e:  # mất kết nối thiết bị... không làm hỏng lượt nói
+                write_log("AI_TAG", f"Lỗi xử lý thẻ {[t.kind for t in new]}: {type(e).__name__}: {e}")
 
     async def emit(clause: str) -> None:
         nonlocal emitted_any
+        await check_live_tags()
         emitted_any = True
         planned_clauses.append(clause)
         await clause_queue.put(clause)
@@ -220,16 +245,30 @@ async def stream_ai_and_tts_clauses(
     # Tầng 1: sinh câu trả lời theo nhà cung cấp chọn trên Dashboard (DxAI / Gemini); thiếu khóa / lỗi -> bộ Nội bộ
     provider, api_key, problem = providers.resolve()
     if provider is not None:
-        ai_text = f"{ai_hint}\n{user_text}" if ai_hint else user_text
-        chat = provider.make_turn(api_key, session_state, ai_text)
+        chat = provider.make_turn(api_key, session_state, user_text, ai_hint)
+        live_chat = chat
+        ai_ok = True
         try:
             await asyncio.wait_for(chat.stream_clauses(emit), timeout=GEMINI_TURN_TIMEOUT_SECONDS)
-            if not emitted_any:
-                await emit(NOT_HEARD_REPLY)
             write_log("AI_STREAM_DONE", chat.describe())
         except Exception as e:
+            ai_ok = False
             write_log("AI_ERROR", f"Lỗi gọi {provider.label} ({type(e).__name__}: {e}) -> Dùng bộ Nội bộ")
-            if not emitted_any:
+        await check_live_tags()  # thẻ nằm cuối câu trả lời / AI chỉ trả về thẻ
+        tags = chat.tag_filter.tags
+        if tags and on_reply_tags is not None:
+            try:
+                extra = on_reply_tags(tags, emitted_any)
+            except Exception as e:  # lỗi ghi file... không làm hỏng lượt nói
+                write_log("AI_TAG", f"Lỗi xử lý thẻ {[t.kind for t in tags]}: {type(e).__name__}: {e}")
+                extra = None
+            for c in split_into_speakable_clauses(extra or ""):
+                chat.reply_texts.append(c)  # câu đọc thêm cũng vào ngữ cảnh -> AI biết là chưa lưu được
+                await emit(c)
+        if not emitted_any:
+            if ai_ok:
+                await emit(NOT_HEARD_REPLY)
+            else:
                 await emit_local_fallback()
         chat.save_to_history()
     else:

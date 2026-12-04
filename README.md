@@ -236,6 +236,23 @@ python mock_esp32_client.py     # giả lập ESP32: thu mic 4 s, gửi lên, ph
 python test_pipeline_e2e.py     # test end-to-end toàn pipeline
 ```
 
+### Đo nhận dạng giọng nói trên giọng thật
+
+[tools/stt_bench.py](tools/stt_bench.py) đo tỉ lệ lỗi từ (WER) của các bộ STT trên giọng của một người cụ thể. Bộ dữ liệu tạo ra (`metadata.csv` + `clips/`) đúng khuôn *audiofolder* của HuggingFace nên dùng lại được để luyện model riêng.
+
+```powershell
+# 1. Cắt bản ghi dài thành từng câu (hoặc đưa thư mục recordings/ — mỗi WAV là 1 lượt nói qua thiết bị)
+python tools/stt_bench.py cut "recordings/Data/ban_ghi.mp3" --out recordings/bench/ten --limit 200
+# 2. Chép nháp bằng Gemini cho đỡ gõ
+python tools/stt_bench.py draft recordings/bench/ten --engine gemini
+# 3. Mở trang web cục bộ: nghe từng câu, sửa chữ cho đúng (Ctrl+Enter), câu hỏng / người khác nói thì Bỏ
+python tools/stt_bench.py review recordings/bench/ten
+# 4. Đo: bộ STT x cách tiền xử lý (raw · wide = server hiện tại · bandpass = cách cũ)
+python tools/stt_bench.py eval recordings/bench/ten --engines google,scribe,gemini --preprocess wide,bandpass
+```
+
+Bộ STT: `google`, `scribe[:model]`, `gemini[:model]`, `whisper:<model|thư mục>` (cần `pip install faster-whisper`). `--hint "từ hay gặp"` đo hiệu quả gợi ý ngữ cảnh. Kết quả nằm ở `results/summary.md` và mỗi câu một dòng trong `results/*.csv`. Đo model đã luyện riêng thì dùng `--split test`. Bản ghi giọng nói là dữ liệu cá nhân: để trong `recordings/` (đã `.gitignore`).
+
 ## Cấu trúc mã nguồn
 
 ```text
@@ -245,7 +262,7 @@ autobot/
   api/                     Dashboard, cài đặt, khóa API, đăng nhập, WebSocket /ws/audio
   ai/                      Danh sách nhà cung cấp (providers.py), DxAI, Gemini, bộ Nội bộ
   tts/                     VieNeu, Edge-TTS, ElevenLabs, synthesizer, phát theo nhịp
-  stt/                     Nhận dạng giọng nói (Google)
+  stt/                     Nhận dạng giọng nói (Google, ElevenLabs Scribe)
   audio/                   VAD, DSP, chẩn đoán âm thanh
   conversation/            Pipeline hội thoại, phiên theo thiết bị, cắt mệnh đề
   config/                  Giá trị mặc định, schema cài đặt Dashboard, settings.json
@@ -258,6 +275,7 @@ k8s/  Dockerfile           Đóng gói và manifest k3s
 live_pc_client.py          Client rảnh tay trên PC
 mock_esp32_client.py       Giả lập ESP32 bằng mic PC
 test_pipeline_e2e.py       Test end-to-end
+tools/stt_bench.py         Đo WER các bộ STT trên giọng thật, dựng bộ dữ liệu luyện riêng
 ```
 
 ## Xử lý sự cố
@@ -268,6 +286,7 @@ test_pipeline_e2e.py       Test end-to-end
 | ElevenLabs báo **HTTP 402** trong log | Giọng Voice Library cần gói trả phí; dùng giọng premade / tự tạo, hoặc nâng gói. AutoBot tự đọc bằng Edge-TTS và thử lại sau 10 phút |
 | Ô chọn giọng ElevenLabs chỉ có giọng trong `.env` | Khóa thiếu quyền *Voices: Read* — bật quyền rồi bấm ↻ |
 | Khởi động chậm 15–25 giây | Đang nạp model VieNeu; tắt giọng đọc hoặc chọn Edge-TTS |
+| Chọn ElevenLabs Scribe nhưng log báo `STT_WARN ... HTTP 401` | Khóa thiếu quyền *Speech to Text* — mọi lượt đang chạy bằng Google. Bật quyền cho khóa trên elevenlabs.io (Developers › API Keys) |
 | Hay cắt câu / không nhận ra chữ | Chỉnh nhóm **🎙️ Nghe & ngắt câu**; bật lưu WAV để nghe lại âm thanh server nhận trong `recordings/` |
 | Tiếng ESP32 bị giật | Kiểm tra đã bật OPI PSRAM khi nạp (không có PSRAM bộ đệm chỉ ~1 giây) |
 | Mic ESP32 chỉ thu tiếng ù 50 Hz | Kiểm tra dây SD và chân L/R của INMP441, không để thả nổi |

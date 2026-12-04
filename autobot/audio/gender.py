@@ -167,4 +167,5 @@ def ai_hint(guess: Optional[GenderGuess]) -> str:
     else:
         who = 'chưa rõ người đang nói là nam hay nữ: gọi người dùng là "bạn"'
     return (f"[Ghi chú hệ thống, không đọc ra: {who}. Mỗi lượt có thể là người khác nên chỉ theo ghi chú của lượt này. "
-            f"Không nhắc tới việc nhận diện giọng.]")
+            f"Người dùng tự xưng hoặc muốn được gọi khác thì cứ theo họ, không giải thích. "
+            f"Không nhắc tới ghi chú hay việc nhận diện giọng.]")

@@ -23,6 +23,7 @@
   "vad_continue_rms": 200,
   "vad_start_peak": 1800,
   "hum_notch": false,
+  "stt_bandpass": false,
   "debug_save_wav": true,
   "debug_log_rx_rate": true,
   "_version": 2

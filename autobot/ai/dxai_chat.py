@@ -11,6 +11,7 @@ from typing import Any, Awaitable, Callable, Dict, List
 
 import requests
 
+from autobot.ai.reply_tags import ReplyTagFilter
 from autobot.config.store import CFG
 from autobot.conversation.clauses import split_into_speakable_clauses
 from autobot.core.env import load_env
@@ -36,12 +37,15 @@ def _settings() -> Dict[str, str]:
 class DxAIChatTurn:
     """Ngữ cảnh nằm trong session_state["dxai_messages"] (gắn theo thiết bị), cùng giao diện với GeminiChatTurn."""
 
-    def __init__(self, api_key: str, session_state: Dict[str, Any], user_text: str) -> None:
+    def __init__(self, api_key: str, session_state: Dict[str, Any], user_text: str, hint: str = "") -> None:
+        """hint: ghi chú hệ thống chỉ gửi kèm lượt này; ngữ cảnh lưu lại chỉ giữ câu nói gốc (prompt gọn, không lẫn người cũ)"""
         self.api_key = api_key
         self.cfg = _settings()
         self.history: List[Dict[str, str]] = session_state.setdefault("dxai_messages", [])
         self.session_id = session_state.setdefault("dxai_session_id", str(uuid.uuid4()))
         self.user_text = user_text
+        self.prompt_text = f"{hint}\n{user_text}" if hint else user_text
+        self.tag_filter = ReplyTagFilter()
         self.reply_texts: List[str] = []
         self.t0 = time.perf_counter()
         self.elapsed = 0.0
@@ -57,7 +61,7 @@ class DxAIChatTurn:
             json={
                 "sessionId": self.session_id,
                 "agentCode": self.cfg["agent"],
-                "messages": [*self.history, {"role": "user", "content": self.user_text}],
+                "messages": [*self.history, {"role": "user", "content": self.prompt_text}],
             },
             timeout=REQUEST_TIMEOUT_SECONDS,
         )
@@ -66,7 +70,8 @@ class DxAIChatTurn:
         return (data.get("content") or data.get("message") or "").strip()
 
     async def stream_clauses(self, emit: Callable[[str], Awaitable[None]]) -> None:
-        text = await asyncio.to_thread(self._call)
+        raw = await asyncio.to_thread(self._call)
+        text = (self.tag_filter.feed(raw) + self.tag_filter.flush()).strip()
         self.elapsed = time.perf_counter() - self.t0
         for clause in split_into_speakable_clauses(text):
             self.reply_texts.append(clause)

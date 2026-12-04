@@ -8,7 +8,7 @@ from autobot.stt.google_stt import speech_to_text
 
 def transcribe(raw_pcm: bytes) -> Tuple[str, str]:
     """Âm thanh gốc 1 lượt nói -> (chữ, tên bộ nhận dạng). Chữ rỗng = không nghe ra lời"""
-    pcm = clean_and_normalize_pcm(raw_pcm)  # khử ù (nếu bật) + lọc thông dải + AGC, dùng chung cho cả 2 bộ
+    pcm = clean_and_normalize_pcm(raw_pcm)  # khử ù (nếu bật) + chặn tần thấp 80Hz (hoặc thông dải nếu bật) + AGC
     if CFG["stt_engine"] == "elevenlabs":
         from autobot.stt.elevenlabs_stt import scribe_transcribe
         text = scribe_transcribe(pcm)

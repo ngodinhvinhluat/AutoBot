@@ -17,7 +17,7 @@ class Provider:
     label: str
     secret_name: str                         # tên khóa API (Dashboard / .env)
     get_key: Callable[[], str]               # "" = chưa có khóa dùng được
-    make_turn: Callable[[str, Dict[str, Any], str], Any]
+    make_turn: Callable[..., Any]          # (khóa, session_state, câu nói, hint="")
     describe: Callable[[], str]              # mô tả ngắn cấu hình đang dùng (hiện trên Dashboard)
     missing_dependency: Callable[[], str] = lambda: ""  # thiếu thư viện / cấu hình -> mô tả, đủ -> ""
 
@@ -31,9 +31,9 @@ def _dxai_missing() -> str:
     return "" if str(CFG["dxai_base_url"]).strip() else "chưa cấu hình địa chỉ máy chủ DxAI"
 
 
-def _dxai_turn(key: str, state: Dict[str, Any], text: str) -> Any:
+def _dxai_turn(key: str, state: Dict[str, Any], text: str, hint: str = "") -> Any:
     from autobot.ai.dxai_chat import DxAIChatTurn
-    return DxAIChatTurn(key, state, text)
+    return DxAIChatTurn(key, state, text, hint)
 
 
 def _gemini_key() -> str:
@@ -46,9 +46,9 @@ def _gemini_missing() -> str:
     return "" if HAS_GENAI else "chưa cài thư viện google-genai"
 
 
-def _gemini_turn(key: str, state: Dict[str, Any], text: str) -> Any:
+def _gemini_turn(key: str, state: Dict[str, Any], text: str, hint: str = "") -> Any:
     from autobot.ai.gemini_chat import GeminiChatTurn
-    return GeminiChatTurn(key, state, text)
+    return GeminiChatTurn(key, state, text, hint)
 
 
 PROVIDERS: Dict[str, Provider] = {

@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AutoBot ESP32-S3 – Đề xuất nguồn pin</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #ffffff; --fg: #1d2330; --muted: #5d6778; --line: #dde2ea;
+    --mod: #eef2f8; --mod-stroke: #8a96a8;
+    --w-bat: #d6402f; --w-5v: #e0462f; --w-33: #e08a00; --w-gnd: #3a3f4a; --w-sig: #2f6fdb; --w-adc: #8a4fd1;
+    --ok: #1f9d55; --warn: #c27c00; --bad: #d1373f;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #12151b; --card: #1a1f28; --fg: #e6e9ef; --muted: #9aa3b2; --line: #2c3340;
+      --mod: #222937; --mod-stroke: #5c6880;
+      --w-bat: #ff6b5a; --w-5v: #ff6b5a; --w-33: #ffb02e; --w-gnd: #b9c0cc; --w-sig: #5f9bff; --w-adc: #b48cff;
+      --ok: #3ccf7c; --warn: #f2b13a; --bad: #ff6b6b;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+         font: 15px/1.55 "Segoe UI", system-ui, -apple-system, sans-serif; }
+  main { max-width: 1200px; margin: 0 auto; padding: 28px 20px 60px; }
+  h1 { font-size: 26px; margin: 0 0 4px; }
+  h2 { font-size: 19px; margin: 0 0 12px; }
+  .sub { color: var(--muted); margin: 0 0 22px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+          padding: 20px 22px; margin-bottom: 20px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  @media (max-width: 900px) { .grid2 { grid-template-columns: 1fr; } }
+  .grid2 > .card { margin-bottom: 0; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: 13px; }
+  tr:last-child td { border-bottom: none; }
+  code { font-family: Consolas, "Cascadia Mono", monospace; font-size: 13px;
+         background: var(--mod); padding: 1px 5px; border-radius: 4px; }
+  .tag { display: inline-block; font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 10px;
+         border: 1px solid currentColor; white-space: nowrap; }
+  .tag.ok { color: var(--ok); } .tag.warn { color: var(--warn); } .tag.bad { color: var(--bad); }
+  .legend { display: flex; flex-wrap: wrap; gap: 8px 22px; margin-top: 12px; font-size: 13px; color: var(--muted); }
+  .legend span { display: inline-flex; align-items: center; gap: 7px; }
+  .legend i { display: inline-block; width: 26px; height: 0; border-top: 3px solid; }
+  .note { border-left: 4px solid var(--warn); padding: 10px 14px; background: var(--mod);
+          border-radius: 0 8px 8px 0; margin: 10px 0; }
+  .note.bad { border-color: var(--bad); }
+  .note.ok { border-color: var(--ok); }
+  .note b { display: block; margin-bottom: 2px; }
+  .big { font-size: 30px; font-weight: 700; }
+  .diagram { width: 100%; overflow-x: auto; }
+  svg { display: block; width: 100%; min-width: 900px; height: auto; }
+
+  /* ---- SVG ---- */
+  svg text { fill: var(--fg); font-family: "Segoe UI", system-ui, sans-serif; font-size: 12px; }
+  svg .t-title { font-size: 14px; font-weight: 700; }
+  svg .t-sub { font-size: 11px; fill: var(--muted); }
+  svg .t-pin { font-size: 11px; font-family: Consolas, monospace; }
+  svg .t-lbl { font-size: 11px; fill: var(--muted); }
+  svg .mod { fill: var(--mod); stroke: var(--mod-stroke); stroke-width: 1.5; }
+  svg .wire { fill: none; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+  svg .bat { stroke: var(--w-bat); } svg .v5 { stroke: var(--w-5v); } svg .v33 { stroke: var(--w-33); }
+  svg .gnd { stroke: var(--w-gnd); } svg .sig { stroke: var(--w-sig); } svg .adc { stroke: var(--w-adc); }
+  svg .dot { stroke: none; }
+  svg .dot.v5 { fill: var(--w-5v); } svg .dot.adc { fill: var(--w-adc); } svg .dot.v33 { fill: var(--w-33); }
+  .sym { fill: none; stroke: var(--w-gnd); stroke-width: 2; stroke-linecap: round; }
+  svg .res { fill: var(--card); stroke: var(--w-adc); stroke-width: 2; }
+  svg .spk { fill: var(--mod); stroke: var(--mod-stroke); stroke-width: 1.5; }
+  svg .arrow { fill: var(--w-5v); }
+</style>
+</head>
+<body>
+<main>
+  <h1>AutoBot ESP32-S3: đề xuất gắn pin</h1>
+  <p class="sub">Dựa trên phần cứng hiện tại: ESP32-S3 N16R8, mic INMP441, ampli MAX98357A, OLED I2C.
+    Giả định hiện tại mạch đang cấp nguồn qua USB 5V, MAX98357A lấy 5V, còn mic và OLED lấy 3V3.</p>
+
+  <!-- ================= SƠ ĐỒ ================= -->
+  <section class="card">
+    <h2>Sơ đồ đấu nối</h2>
+    <div class="diagram">
+<svg viewBox="0 0 1160 680" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Sơ đồ đấu pin cho AutoBot">
+  <defs>
+    <g id="gnd">
+      <line class="sym" x1="0" y1="0" x2="0" y2="8"/>
+      <line class="sym" x1="-9" y1="8" x2="9" y2="8"/>
+      <line class="sym" x1="-5.5" y1="12" x2="5.5" y2="12"/>
+      <line class="sym" x1="-2" y1="16" x2="2" y2="16"/>
+    </g>
+    <!-- tụ: đầu trên tại (0,0), ground ở dưới -->
+    <g id="capgnd">
+      <line class="sym" x1="0" y1="0" x2="0" y2="9"/>
+      <line class="sym" x1="-9" y1="9" x2="9" y2="9"/>
+      <line class="sym" x1="-9" y1="15" x2="9" y2="15"/>
+      <line class="sym" x1="0" y1="15" x2="0" y2="22"/>
+      <use href="#gnd" y="22"/>
+    </g>
+    <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" class="arrow"/>
+    </marker>
+  </defs>
+
+  <!-- ===== Hàng nguồn ===== -->
+  <!-- USB-C sạc -->
+  <rect x="280" y="6" width="110" height="24" rx="6" class="mod"/>
+  <text x="335" y="22" text-anchor="middle" class="t-pin">USB-C 5V (sạc)</text>
+  <line x1="335" y1="30" x2="335" y2="48" class="wire v5" marker-end="url(#arr)"/>
+
+  <!-- Pin -->
+  <rect x="30" y="100" width="140" height="70" rx="10" class="mod"/>
+  <text x="96" y="130" text-anchor="middle" class="t-title">Pin Li-ion 18650</text>
+  <text x="96" y="148" text-anchor="middle" class="t-sub">3,7V · 3000–3500 mAh</text>
+  <text x="162" y="124" text-anchor="end" class="t-pin">+</text>
+  <text x="162" y="154" text-anchor="end" class="t-pin">−</text>
+
+  <!-- TP4056 -->
+  <rect x="250" y="50" width="170" height="140" rx="8" class="mod"/>
+  <text x="335" y="74" text-anchor="middle" class="t-title">TP4056 Type-C</text>
+  <text x="335" y="90" text-anchor="middle" class="t-sub">+ DW01A / 8205 bảo vệ</text>
+  <text x="258" y="124" class="t-pin">B+</text>
+  <text x="258" y="154" class="t-pin">B−</text>
+  <text x="412" y="124" text-anchor="end" class="t-pin">OUT+</text>
+  <text x="412" y="154" text-anchor="end" class="t-pin">OUT−</text>
+
+  <path d="M170,120 H250" class="wire bat"/>
+  <path d="M170,150 H250" class="wire gnd" stroke-dasharray="6 4"/>
+  <text x="210" y="168" text-anchor="middle" class="t-lbl">B− riêng</text>
+
+  <!-- OUT- → GND chung -->
+  <path d="M420,150 H445" class="wire gnd"/>
+  <use href="#gnd" x="445" y="150"/>
+  <text x="458" y="182" class="t-lbl">GND chung</text>
+
+  <!-- Công tắc -->
+  <path d="M420,120 H467" class="wire bat"/>
+  <circle cx="470" cy="120" r="3.5" fill="none" stroke="var(--w-bat)" stroke-width="2"/>
+  <circle cx="530" cy="120" r="3.5" fill="none" stroke="var(--w-bat)" stroke-width="2"/>
+  <line x1="472" y1="118" x2="524" y2="101" class="wire bat"/>
+  <text x="500" y="92" text-anchor="middle" class="t-lbl">Công tắc</text>
+  <path d="M533,120 H580" class="wire bat"/>
+  <circle cx="545" cy="120" r="4" class="dot adc"/>
+
+  <!-- Boost -->
+  <rect x="580" y="50" width="170" height="140" rx="8" class="mod"/>
+  <text x="665" y="74" text-anchor="middle" class="t-title">Boost 5V ≥ 2A</text>
+  <text x="665" y="90" text-anchor="middle" class="t-sub">FP6277 / SX1308 (tránh MT3608)</text>
+  <text x="588" y="124" class="t-pin">VIN+</text>
+  <text x="588" y="154" class="t-pin">VIN−</text>
+  <text x="742" y="124" text-anchor="end" class="t-pin">5V</text>
+  <text x="742" y="154" text-anchor="end" class="t-pin">GND</text>
+  <path d="M580,150 H565" class="wire gnd"/>
+  <use href="#gnd" x="565" y="150"/>
+  <path d="M750,150 H770" class="wire gnd"/>
+  <use href="#gnd" x="770" y="150"/>
+
+  <!-- Đường 5V -->
+  <path d="M750,120 H800 V225" class="wire v5"/>
+  <path d="M560,270 V225 H970 V270" class="wire v5"/>
+  <circle cx="800" cy="225" r="4" class="dot v5"/>
+  <circle cx="640" cy="225" r="4" class="dot v5"/>
+  <circle cx="910" cy="225" r="4" class="dot v5"/>
+  <text x="700" y="217" text-anchor="middle" class="t-pin" fill="var(--w-5v)" style="fill:var(--w-5v)">5V</text>
+  <use href="#capgnd" x="640" y="225"/>
+  <text x="654" y="246" class="t-lbl">10µF + 100nF</text>
+  <use href="#capgnd" x="910" y="225"/>
+  <text x="924" y="246" class="t-lbl">1000µF/10V</text>
+
+  <!-- ===== Cầu phân áp đo pin ===== -->
+  <path d="M545,120 V205 H330 V300" class="wire adc"/>
+  <text x="340" y="224" class="t-lbl">B+ sau công tắc (3,0–4,2V)</text>
+  <rect x="323" y="300" width="14" height="44" rx="2" class="res"/>
+  <text x="346" y="326" class="t-pin">R1 100k</text>
+  <path d="M330,344 V420" class="wire adc"/>
+  <rect x="323" y="420" width="14" height="44" rx="2" class="res"/>
+  <text x="346" y="446" class="t-pin">R2 100k</text>
+  <path d="M330,464 V480" class="wire adc"/>
+  <use href="#gnd" x="330" y="480"/>
+  <path d="M330,400 H470" class="wire adc"/>
+  <circle cx="330" cy="400" r="4" class="dot adc"/>
+  <circle cx="410" cy="400" r="4" class="dot adc"/>
+  <use href="#capgnd" x="410" y="400"/>
+  <text x="424" y="421" class="t-lbl">100nF</text>
+  <text x="352" y="392" class="t-lbl">≈1,5–2,1V</text>
+
+  <!-- ===== ESP32-S3 ===== -->
+  <rect x="470" y="270" width="290" height="370" rx="10" class="mod"/>
+  <text x="590" y="480" text-anchor="middle" class="t-title">ESP32-S3 N16R8</text>
+  <text x="590" y="498" text-anchor="middle" class="t-sub">DevKit (LDO 3V3 trên bo)</text>
+  <text x="560" y="288" text-anchor="middle" class="t-pin">5V</text>
+  <text x="610" y="632" text-anchor="middle" class="t-pin">GND</text>
+  <use href="#gnd" x="610" y="640"/>
+  <text x="478" y="404" class="t-pin">GPIO2 (ADC)</text>
+
+  <g class="t-pin">
+    <text x="752" y="309" text-anchor="end" class="t-pin">GPIO7</text>
+    <text x="752" y="329" text-anchor="end" class="t-pin">GPIO15</text>
+    <text x="752" y="349" text-anchor="end" class="t-pin">GPIO16</text>
+    <text x="752" y="419" text-anchor="end" class="t-pin">3V3</text>
+    <text x="752" y="439" text-anchor="end" class="t-pin">GPIO4</text>
+    <text x="752" y="459" text-anchor="end" class="t-pin">GPIO5</text>
+    <text x="752" y="479" text-anchor="end" class="t-pin">GPIO6</text>
+    <text x="752" y="569" text-anchor="end" class="t-pin">3V3</text>
+    <text x="752" y="594" text-anchor="end" class="t-pin">GPIO41</text>
+    <text x="752" y="619" text-anchor="end" class="t-pin">GPIO42</text>
+  </g>
+
+  <!-- ===== MAX98357A ===== -->
+  <rect x="880" y="270" width="170" height="110" rx="8" class="mod"/>
+  <text x="985" y="330" text-anchor="middle" class="t-title">MAX98357A</text>
+  <text x="970" y="288" text-anchor="middle" class="t-pin">VIN</text>
+  <text x="1005" y="372" text-anchor="middle" class="t-pin">GND</text>
+  <text x="888" y="309" class="t-pin">DIN</text>
+  <text x="888" y="329" class="t-pin">BCLK</text>
+  <text x="888" y="349" class="t-pin">LRC</text>
+  <text x="1042" y="314" text-anchor="end" class="t-pin">+</text>
+  <text x="1042" y="344" text-anchor="end" class="t-pin">−</text>
+  <use href="#gnd" x="1005" y="380"/>
+  <path d="M760,305 H880 M760,325 H880 M760,345 H880" class="wire sig"/>
+
+  <!-- Loa -->
+  <path d="M1050,310 H1085 M1050,340 H1085" class="wire sig"/>
+  <rect x="1085" y="300" width="14" height="50" class="spk"/>
+  <polygon points="1099,300 1128,280 1128,370 1099,350" class="spk"/>
+  <text x="1108" y="392" text-anchor="middle" class="t-lbl">Loa 4Ω 3W</text>
+
+  <!-- ===== INMP441 ===== -->
+  <rect x="880" y="400" width="170" height="120" rx="8" class="mod"/>
+  <text x="990" y="462" text-anchor="middle" class="t-title">INMP441</text>
+  <text x="888" y="419" class="t-pin">VDD</text>
+  <text x="888" y="439" class="t-pin">WS</text>
+  <text x="888" y="459" class="t-pin">SCK</text>
+  <text x="888" y="479" class="t-pin">SD</text>
+  <text x="888" y="499" class="t-pin">L/R</text>
+  <text x="1005" y="512" text-anchor="middle" class="t-pin">GND</text>
+  <use href="#gnd" x="1005" y="520"/>
+  <path d="M760,415 H880" class="wire v33"/>
+  <path d="M760,435 H880 M760,455 H880 M760,475 H880" class="wire sig"/>
+  <path d="M880,495 H858" class="wire gnd"/>
+  <use href="#gnd" x="858" y="495"/>
+
+  <!-- ===== OLED ===== -->
+  <rect x="880" y="550" width="170" height="90" rx="8" class="mod"/>
+  <text x="990" y="600" text-anchor="middle" class="t-title">OLED 0.96" I2C</text>
+  <text x="888" y="569" class="t-pin">VCC</text>
+  <text x="888" y="594" class="t-pin">SDA</text>
+  <text x="888" y="619" class="t-pin">SCL</text>
+  <text x="1042" y="579" text-anchor="end" class="t-pin">GND</text>
+  <path d="M1050,575 H1072" class="wire gnd"/>
+  <use href="#gnd" x="1072" y="575"/>
+  <path d="M760,565 H880" class="wire v33"/>
+  <path d="M760,590 H880 M760,615 H880" class="wire sig"/>
+</svg>
+    </div>
+    <div class="legend">
+      <span><i style="border-color:var(--w-bat)"></i>Pin 3,0–4,2V</span>
+      <span><i style="border-color:var(--w-5v)"></i>5V sau boost</span>
+      <span><i style="border-color:var(--w-33)"></i>3V3 từ ESP32</span>
+      <span><i style="border-color:var(--w-sig)"></i>Tín hiệu I2S / I2C / loa</span>
+      <span><i style="border-color:var(--w-adc)"></i>Đo điện áp pin</span>
+      <span><i style="border-color:var(--w-gnd)"></i>GND</span>
+      <span>⏚ = nối chung về <b>OUT−</b> của TP4056 · chấm tròn = điểm nối · dây cắt nhau không có chấm = không nối</span>
+    </div>
+  </section>
+
+  <!-- ================= NGÂN SÁCH DÒNG + THỜI GIAN ================= -->
+  <div class="grid2">
+    <section class="card">
+      <h2>Mạch tiêu thụ bao nhiêu</h2>
+      <table>
+        <tr><th>Khối</th><th>Trung bình</th><th>Đỉnh</th></tr>
+        <tr><td>ESP32-S3 (WiFi + WebSocket)</td><td>100–150 mA</td><td>350–500 mA <span class="tag warn">lúc phát sóng</span></td></tr>
+        <tr><td>MAX98357A + loa 4Ω/3W</td><td>≈ 0 khi im</td><td>0,6–0,8 A @5V <span class="tag bad">khi nói to</span></td></tr>
+        <tr><td>OLED 0.96"</td><td>15–20 mA</td><td>—</td></tr>
+        <tr><td>INMP441</td><td>≈ 1,5 mA</td><td>—</td></tr>
+      </table>
+      <div class="note bad"><b>Nguồn pin phải cấp được ≥ 2A đỉnh ở 5V.</b>
+        Boost yếu sẽ sụt áp khi loa đánh mạnh, ESP32 bị brownout và tự reset.</div>
+    </section>
+
+    <section class="card">
+      <h2>Thời gian dùng (ước tính)</h2>
+      <p style="margin:0 0 6px;color:var(--muted)">Dòng trung bình phía pin khi nghe và nói xen kẽ: khoảng 250–350 mA.</p>
+      <table>
+        <tr><th>Cấu hình pin</th><th>Dung lượng</th><th>Bật liên tục</th></tr>
+        <tr><td>1 cell 18650 (1S1P)</td><td>3000 mAh</td><td><span class="big">7–10</span> giờ</td></tr>
+        <tr><td>2 cell song song (1S2P)</td><td>≈ 6000 mAh</td><td><span class="big">14–20</span> giờ</td></tr>
+      </table>
+      <p style="margin:10px 0 0;color:var(--muted);font-size:13px">Số liệu tính trên giấy, chưa đo thực tế. Ghép song song
+        thì giữ nguyên các module, chỉ cần hai cell cùng loại và cùng mức sạc trước khi hàn.</p>
+    </section>
+  </div>
+  <div style="height:20px"></div>
+
+  <!-- ================= BOM ================= -->
+  <section class="card">
+    <h2>Danh sách linh kiện</h2>
+    <table>
+      <tr><th>Linh kiện</th><th>Đề xuất</th><th>Ghi chú</th></tr>
+      <tr><td>Pin</td><td>18650 3000–3500 mAh chính hãng (Samsung 35E, LG MJ1, Panasonic NCR18650B), hoặc LiPo 2000–3000 mAh có mạch bảo vệ</td>
+          <td><span class="tag bad">tránh</span> pin "9900 mAh" trôi nổi</td></tr>
+      <tr><td>Sạc + bảo vệ</td><td>Module <b>TP4056 Type-C có DW01A + 8205</b> (loại 6 chân, có OUT+/OUT−)</td>
+          <td>Sạc 1A, ngắt khi quá xả hoặc quá dòng</td></tr>
+      <tr><td>Boost 5V</td><td>Module boost <b>5V / ≥ 2A</b> (chip FP6277 hoặc SX1308)</td>
+          <td><span class="tag bad">tránh MT3608</span> dòng thực yếu, nhiễu lọt vào mic</td></tr>
+      <tr><td>Công tắc</td><td>Công tắc gạt nhỏ (SS12D00 hoặc tương tự)</td><td>Giữa OUT+ của TP4056 và VIN+ của boost</td></tr>
+      <tr><td>Tụ lọc</td><td>1000 µF/10V sát VIN MAX98357A · 10 µF + 100 nF sát chân 5V ESP32</td><td>Chống sụt áp và giảm nhiễu</td></tr>
+      <tr><td>Đo pin</td><td>2 điện trở 100k + 1 tụ 100 nF</td><td>Vào <code>GPIO 2</code> để hiện % pin trên OLED</td></tr>
+      <tr><td><i>Thay thế gọn hơn</i></td><td>Một module <b>IP5306 Type-C</b> thay cho TP4056 + boost (sạc 2,1A, ra 5V 2,4A)</td>
+          <td><span class="tag warn">lưu ý</span> tự tắt khi tải &lt; ~50 mA trong 30 giây</td></tr>
+    </table>
+  </section>
+
+  <!-- ================= BẢNG ĐẤU DÂY ================= -->
+  <section class="card">
+    <h2>Bảng đấu dây</h2>
+    <table>
+      <tr><th>Từ</th><th>Đến</th><th>Ghi chú</th></tr>
+      <tr><td>Pin +</td><td>TP4056 B+</td><td></td></tr>
+      <tr><td>Pin −</td><td>TP4056 B−</td><td>B− <b>không</b> nối với GND chung</td></tr>
+      <tr><td>TP4056 OUT+</td><td>Công tắc → Boost VIN+</td><td></td></tr>
+      <tr><td>TP4056 OUT−</td><td>Boost VIN− · GND chung</td><td>Mọi GND của mạch về đây</td></tr>
+      <tr><td>Boost 5V</td><td>ESP32 chân 5V · MAX98357A VIN</td><td>Kèm các tụ lọc ở trên</td></tr>
+      <tr><td>ESP32 3V3</td><td>INMP441 VDD · OLED VCC</td><td>Giữ như hiện tại</td></tr>
+      <tr><td>Boost VIN+ (sau công tắc)</td><td>R1 100k → điểm giữa → R2 100k → GND</td><td>Tắt công tắc thì cầu phân áp không rút pin</td></tr>
+      <tr><td>Điểm giữa cầu phân áp</td><td><code>GPIO 2</code> + tụ 100 nF xuống GND</td><td>ADC1 nên vẫn đọc được khi WiFi bật</td></tr>
+    </table>
+  </section>
+
+  <!-- ================= LƯU Ý ================= -->
+  <section class="card">
+    <h2>Lưu ý quan trọng</h2>
+    <div class="note bad"><b>Không cắm thẳng pin 3,7V vào chân 5V của DevKit.</b>
+      Nhiều bo clone N16R8 dùng LDO AMS1117, cần đầu vào khoảng 4,5V trở lên. Với pin trần, chân 3V3 chỉ còn khoảng 2,6–3,0V,
+      dễ làm WiFi rớt hoặc reset.</div>
+    <div class="note"><b>Chân đo pin: GPIO 2.</b>
+      Không trùng mic (4/5/6), loa (7/15/16) hay OLED (41/42). Không dùng GPIO 3 (chân strapping) và không dùng chân ADC2
+      (bị WiFi chiếm). Đọc ADC với suy giảm 11 dB.</div>
+    <div class="note"><b>Vừa sạc vừa chạy.</b>
+      TP4056 không có load-sharing: vẫn chạy được, nhưng có thể sạc không bao giờ báo đầy. Nếu thiết bị hay cắm sạc khi dùng,
+      chọn IP5306 hoặc module sạc có power-path.</div>
+    <div class="note ok"><b>Chống nhiễu tiếng.</b>
+      Đặt mạch boost xa mic INMP441, đi GND hình sao về một điểm, không cho dây 5V của loa chạy song song với dây SD của mic.</div>
+  </section>
+</main>
+</body>
+</html>

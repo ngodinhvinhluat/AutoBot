@@ -60,6 +60,11 @@ STT_ENGINE = os.environ.get("STT_ENGINE", "google").strip().lower()
 # Ù tần thấp đã được bộ lọc thông cao 150Hz trên ESP32 xử lý.
 HUM_NOTCH_ENABLED = False
 
+# Lọc thông dải 300-3400Hz trước khi gửi STT (bản cũ luôn bật). TẮT: STT nhận âm đủ dải, chỉ chặn tần thấp 80Hz + AGC.
+# Đo trên 11 đoạn giọng thật (Google STT): lọc thông dải làm mất chữ ở 3 đoạn, chỉ giúp 1 đoạn.
+# So sánh lại bằng: python tools/stt_bench.py eval <thư mục> --preprocess wide,bandpass
+STT_BANDPASS_ENABLED = False
+
 # --- Chẩn đoán Mic: lưu WAV gốc mỗi lượt nói + log tốc độ nhận byte từ thiết bị (chuẩn 32000 B/s) ---
 DEBUG_SAVE_TURN_WAV = True
 DEBUG_LOG_RX_RATE = True

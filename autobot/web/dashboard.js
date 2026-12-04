@@ -222,13 +222,324 @@ function renderDevices(devs) {
       <div class="devhead"><b>${esc(d.addr)}</b>
         <span class="badge">${esc(d.state)}</span>
         <span class="badge ${d.tts ? 'on' : 'off'}">Loa ${d.tts ? 'BẬT' : 'TẮT'}${d.tts_forced ? ' (theo URL)' : ''}</span>
-        <span class="small muted">kết nối từ ${esc(d.since)}</span></div>
+        ${d.volume != null ? `<span class="badge">Âm lượng ${d.volume}%</span>` : ''}
+        ${d.face ? `<span class="badge on">${esc(d.face)}</span>` : ''}
+        <span class="small muted">kết nối từ ${esc(d.since)}${d.key ? ` · mã thiết bị <code>${esc(d.key)}</code>` : ''}</span></div>
       <div class="meter"><div class="fill" style="width:${p(d.level)}%"></div>
         <i class="mk floor" style="left:${p(d.floor)}%"></i><i class="mk cont" style="left:${p(d.cont_thr)}%"></i><i class="mk start" style="left:${p(d.start_thr)}%"></i></div>
       <div class="small muted">Mức mic ${d.level} · Nền ồn ${d.floor} · Ngưỡng duy trì ${d.cont_thr} · Ngưỡng bắt đầu ${d.start_thr}</div>
     </div>`;
   }).join('');
 }
+
+// ---------- Camera & khuôn mặt ----------
+let CAM_IDS = '', CAM_SEQ = {}, PEOPLE = [];
+const CALL_HINTS = ['anh', 'chị', 'em', 'bạn', 'cô', 'chú', 'bác', 'ông', 'bà', 'bé'];
+
+function camInfo(c) {
+  const last = c.last
+    ? (c.last.known
+      ? `<span class="ok">✔ ${esc(c.last.name)}</span> · điểm ${c.last.score.toFixed(2)}`
+      : `<span class="warn">? người lạ</span>${c.last.name ? ` · giống ${esc(c.last.name)} nhất (${c.last.score.toFixed(2)})` : ''}`)
+      + ` · ${c.last.ms} ms · ${c.live_age}s trước`
+    : '<span class="muted">Không thấy ai</span>';
+  return `<div><b>${esc(c.name)}</b> <span class="small muted">${esc(c.addr)} · từ ${esc(c.since)} · ${c.frames} ảnh</span></div>
+    <div class="small">${c.dev ? `Gắn với thiết bị <code>${esc(c.dev)}</code>` : 'Dùng chung cho mọi thiết bị'}</div>
+    <div style="margin-top:6px">${last}</div>
+    ${c.seen ? `<div class="small muted" style="margin-top:4px">Lượt nói lúc này sẽ dùng: ${esc(c.seen)}</div>` : ''}`;
+}
+
+function renderCameras(cams) {
+  const box = document.getElementById('cameras');
+  const ids = cams.map(c => c.id).join(',');
+  if (!cams.length) {
+    if (CAM_IDS !== '') { CAM_IDS = ''; CAM_SEQ = {}; }
+    box.innerHTML = '<span class="muted">Chưa có camera nào kết nối. Chạy <code>python face_client.py --server ws://&lt;IP server&gt;:8000</code> trên máy cắm camera.</span>';
+    return;
+  }
+  if (ids !== CAM_IDS) {
+    CAM_IDS = ids; CAM_SEQ = {};
+    box.classList.remove('muted');
+    box.innerHTML = cams.map(c => `<div class="cam">
+      <div class="camimg"><img id="camimg_${c.id}" alt=""/><span id="camnone_${c.id}">Không thấy mặt</span></div>
+      <div class="caminfo"><div id="caminfo_${c.id}"></div>
+        <button style="margin-top:8px" onclick="enrollFromCamera(${c.id})">📸 Lưu khuôn mặt này</button></div>
+    </div>`).join('');
+  }
+  cams.forEach(c => {
+    document.getElementById('caminfo_' + c.id).innerHTML = camInfo(c);
+    const img = document.getElementById('camimg_' + c.id);
+    img.hidden = !c.live_seq;
+    document.getElementById('camnone_' + c.id).hidden = !!c.live_seq;
+    if (c.live_seq && CAM_SEQ[c.id] !== c.live_seq) {
+      CAM_SEQ[c.id] = c.live_seq;
+      img.src = `api/faces/live/${c.id}?s=${c.live_seq}`;  // ảnh đang hiện giữ nguyên tới khi ảnh mới tải xong
+    }
+  });
+}
+
+function renderPeople() {
+  const box = document.getElementById('people');
+  if (!PEOPLE.length) { box.innerHTML = '<span class="muted small">Chưa đăng ký khuôn mặt nào.</span>'; return; }
+  box.innerHTML = `<div class="small muted" style="margin-bottom:6px">Đã đăng ký ${PEOPLE.length} người</div>` + PEOPLE.map(p => `<div class="person">
+    <b>${esc(p.name)}</b> <span class="small muted">AI gọi là</span> “${esc(p.call)}”
+    <span class="badge">${p.samples} mẫu</span>
+    <span class="grow"></span>
+    <button class="secondary" title="Điền sẵn tên để thêm mẫu" onclick="prepareSample('${esc(p.id)}')">➕ Thêm mẫu</button>
+    <button class="secondary" onclick="editCall('${esc(p.id)}')">✏️ Cách gọi</button>
+    <button class="secondary" onclick="deletePerson('${esc(p.id)}')">🗑️</button>
+  </div>`).join('');
+}
+
+async function loadPeople() {
+  const res = await fetch('api/faces');
+  PEOPLE = (await res.json()).people || [];
+  renderPeople();
+}
+
+async function facePost(url, body) {
+  try {
+    const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+    const data = await res.json();
+    toast(data.message || (data.ok ? 'Xong' : 'Lỗi'), !data.ok);
+    if (data.people) { PEOPLE = data.people; renderPeople(); }
+    return data;
+  } catch (e) { toast('Lỗi kết nối server: ' + e, true); return {}; }
+}
+
+function enrollFields() {
+  const name = document.getElementById('faceName').value.trim();
+  const call = document.getElementById('faceCall').value.trim() || name;
+  if (!name) { toast('Nhập tên người cần đăng ký trước', true); document.getElementById('faceName').focus(); return null; }
+  return { name, call };
+}
+
+async function enrollFromCamera(camId) {
+  const f = enrollFields();
+  if (f) await facePost('api/faces/enroll', { ...f, source: 'camera', camera: camId });
+}
+
+async function enrollFromPhoto(input) {
+  const file = input.files[0];
+  input.value = '';
+  const f = enrollFields();
+  if (!file || !f) return;
+  try {
+    // Thu nhỏ ở trình duyệt (cạnh dài <= 1280) cho nhẹ đường truyền
+    const bmp = await createImageBitmap(file);
+    const k = Math.min(1, 1280 / Math.max(bmp.width, bmp.height));
+    const cv = document.createElement('canvas');
+    cv.width = Math.round(bmp.width * k); cv.height = Math.round(bmp.height * k);
+    cv.getContext('2d').drawImage(bmp, 0, 0, cv.width, cv.height);
+    toast('Đang phân tích ảnh...');
+    await facePost('api/faces/enroll', { ...f, source: 'photo', image: cv.toDataURL('image/jpeg', 0.92) });
+  } catch (e) { toast('Không đọc được ảnh: ' + e, true); }
+}
+
+function prepareSample(id) {
+  const p = PEOPLE.find(x => x.id === id);
+  if (!p) return;
+  document.getElementById('faceName').value = p.name;
+  document.getElementById('faceCall').value = p.call;
+  toast(`Đã điền ${p.name} — đứng trước camera (đổi góc mặt) rồi bấm 📸, hoặc chọn ảnh`);
+}
+
+async function editCall(id) {
+  const p = PEOPLE.find(x => x.id === id);
+  const call = p && prompt(`AI gọi ${p.name} là gì? (VD: anh ${p.name}, chị ${p.name}, bé ${p.name})`, p.call);
+  if (call && call.trim()) await facePost(`api/faces/${id}/update`, { call: call.trim() });
+}
+
+async function deletePerson(id) {
+  const p = PEOPLE.find(x => x.id === id);
+  if (p && confirm(`Xóa toàn bộ ${p.samples} mẫu khuôn mặt của ${p.name}?`)) await facePost(`api/faces/${id}/delete`);
+}
+
+document.getElementById('facePhoto').addEventListener('change', e => enrollFromPhoto(e.target));
+document.getElementById('faceName').addEventListener('input', e => {
+  const n = e.target.value.trim();
+  document.getElementById('callHints').innerHTML = n ? CALL_HINTS.map(h => `<option value="${esc(h + ' ' + n)}">`).join('') : '';
+});
+
+// ---------- Cài đặt giọng nói (nhận ra người quen qua giọng) ----------
+let VOICE_PEOPLE = [], VOICE_TURNS = [], VOICE_SIG = { people: '', turns: '' }, VOICE_TIMER = null, VOICE_BUSY = false;
+const VOICE_SEL = new Set();  // turn_id đang tick — giữ qua các lần tự tải lại
+
+function openVoiceSettings() {
+  const dlg = document.getElementById('voiceDialog');
+  if (!dlg.open) dlg.showModal();
+  dlg.appendChild(document.getElementById('toast'));  // modal nằm trên cùng -> đưa toast vào trong để vẫn thấy thông báo
+  VOICE_SIG = { people: '', turns: '' };
+  loadVoices();
+  clearInterval(VOICE_TIMER);
+  VOICE_TIMER = setInterval(() => loadVoices(), 3000);
+}
+
+function closeVoiceSettings() {
+  document.getElementById('voiceDialog').close();
+}
+
+function renderVoiceStatus(data) {
+  const parts = [data.enabled
+    ? '<span class="badge on">ĐANG BẬT</span> Nhận ra người quen qua giọng nói'
+    : '<span class="badge off">ĐANG TẮT</span> Nhận ra người quen qua giọng nói — bật mục <b>“Nhận ra người quen qua giọng nói”</b> trong nhóm <b>🤖 Trí tuệ nhân tạo</b> ở bảng Cài đặt để dùng'];
+  parts.push(data.model_ready
+    ? '<span class="ok">✅ Model nhận diện đã sẵn sàng</span>'
+    : (data.enabled ? '<span class="warn">⏳ Model nhận diện đang nạp (lần đầu tải ~84MB)...</span>' : '<span class="muted">Model nhận diện chưa nạp</span>'));
+  document.getElementById('voiceStatus').innerHTML = parts.map(p => `<div>${p}</div>`).join('');
+}
+
+function renderVoicePeople() {
+  const box = document.getElementById('voicePeople');
+  // Giữ chữ đang sửa dở ở ô "AI gọi là" khi danh sách được vẽ lại
+  const dirty = {};
+  box.querySelectorAll('input[data-id]').forEach(i => { if (i.value !== i.dataset.orig) dirty[i.dataset.id] = i.value; });
+  const focusId = document.activeElement && box.contains(document.activeElement) ? document.activeElement.dataset.id : null;
+  document.getElementById('voiceNameHints').innerHTML = VOICE_PEOPLE.map(p => `<option value="${esc(p.name)}">`).join('');
+  if (!VOICE_PEOPLE.length) {
+    box.className = 'muted small';
+    box.innerHTML = 'Chưa đăng ký giọng ai. Hãy nói vài câu với robot, rồi chọn các lượt nói của mình ở mục <b>Lượt nói gần đây</b> bên dưới và gán tên.';
+    return;
+  }
+  box.className = '';
+  box.innerHTML = `<table class="vtable"><thead><tr><th>Tên</th><th>AI gọi là</th><th>Mẫu</th><th></th></tr></thead><tbody>` +
+    VOICE_PEOPLE.map(p => `<tr>
+      <td><b>${esc(p.name)}</b></td>
+      <td><div class="selrow"><input type="text" maxlength="60" data-id="${esc(p.id)}" data-orig="${esc(p.call)}" value="${esc(p.id in dirty ? dirty[p.id] : p.call)}"/>
+        <button type="button" class="secondary" data-act="save" data-id="${esc(p.id)}">Lưu</button></div></td>
+      <td><span class="badge${p.samples < 3 ? ' off' : ''}" title="${p.samples < 3 ? 'Nên có 3-5 mẫu' : ''}">${esc(p.samples)} mẫu</span></td>
+      <td><button type="button" class="secondary" data-act="del" data-id="${esc(p.id)}" title="Xóa giọng của người này">🗑️ Xóa</button></td>
+    </tr>`).join('') + '</tbody></table>';
+  if (focusId) { const el = box.querySelector(`input[data-id="${CSS.escape(focusId)}"]`); if (el) el.focus(); }
+}
+
+function voiceTurnLabel(t) {
+  const sc = Number(t.score || 0).toFixed(2);
+  if (t.match) return `<span class="ok">✅ nhận ra: ${esc(t.match)} (${sc})</span>`;
+  if (t.best) return `<span class="warn">❓ người lạ — giống ${esc(t.best)} nhất ${sc}</span>`;
+  return '<span class="warn">❓ người lạ</span>';
+}
+
+function renderVoiceTurns() {
+  const box = document.getElementById('voiceTurns');
+  const ids = new Set(VOICE_TURNS.map(t => t.turn_id));
+  [...VOICE_SEL].forEach(id => { if (!ids.has(id)) VOICE_SEL.delete(id); });  // lượt đã rơi khỏi danh sách
+  if (!VOICE_TURNS.length) {
+    box.className = 'vturns muted small';
+    box.innerHTML = 'Chưa có lượt nói nào (từ lúc server khởi động). Hãy nói vài câu với robot — danh sách tự cập nhật.';
+  } else {
+    box.className = 'vturns';
+    box.innerHTML = VOICE_TURNS.map(t => `<label class="vturn">
+      <input type="checkbox" data-turn="${esc(t.turn_id)}"${VOICE_SEL.has(t.turn_id) ? ' checked' : ''}/>
+      <span class="vmeta small muted">${esc(t.time)} · ${esc(t.device || '?')} · ${esc(Number(t.seconds || 0).toFixed(1))}s</span>
+      <span class="vtext">${t.text ? '“' + esc(t.text) + '”' : '<i class="muted">(không có chữ)</i>'}</span>
+      <span class="vlabel small">${voiceTurnLabel(t)}</span>
+    </label>`).join('');
+  }
+  updateVoiceAssignBtn();
+}
+
+function updateVoiceAssignBtn() {
+  const n = VOICE_SEL.size;
+  const btn = document.getElementById('voiceAssign');
+  btn.textContent = n ? `Gán ${n} lượt đã chọn` : 'Gán các lượt đã chọn';
+}
+
+function applyVoiceData(data) {
+  if (data.people) {
+    const sig = JSON.stringify(data.people);
+    VOICE_PEOPLE = data.people;
+    if (sig !== VOICE_SIG.people) { VOICE_SIG.people = sig; renderVoicePeople(); }
+  }
+  if (data.turns) {
+    const sig = JSON.stringify(data.turns);
+    VOICE_TURNS = data.turns;
+    if (sig !== VOICE_SIG.turns) { VOICE_SIG.turns = sig; renderVoiceTurns(); }
+  }
+}
+
+async function loadVoices(manual) {
+  if (VOICE_BUSY || !document.getElementById('voiceDialog').open) return;
+  VOICE_BUSY = true;
+  try {
+    const res = await fetch('api/voices');
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.message || res.status);
+    renderVoiceStatus(data);
+    applyVoiceData(data);
+    if (manual) toast('Đã tải lại');
+  } catch (e) { if (manual) toast('Không tải được dữ liệu giọng nói: ' + e, true); }
+  VOICE_BUSY = false;
+}
+
+async function voicePost(url, body) {
+  try {
+    const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+    const data = await res.json();
+    toast(data.message || (data.ok ? 'Xong' : 'Lỗi'), !data.ok);
+    if (data.people) applyVoiceData({ people: data.people });
+    return data;
+  } catch (e) { toast('Lỗi kết nối server: ' + e, true); return {}; }
+}
+
+async function assignVoiceTurns() {
+  const nameEl = document.getElementById('voiceName');
+  const name = nameEl.value.trim();
+  const call = document.getElementById('voiceCall').value.trim();  // để trống = giữ cách gọi cũ / mặc định = tên
+  const turn_ids = VOICE_TURNS.map(t => t.turn_id).filter(id => VOICE_SEL.has(id));
+  if (!turn_ids.length) { toast('Tick chọn ít nhất một lượt nói ở danh sách trên', true); return; }
+  if (!name) { toast('Nhập tên người nói trước', true); nameEl.focus(); return; }
+  const btn = document.getElementById('voiceAssign');
+  btn.disabled = true;
+  const data = await voicePost('api/voices/enroll', { name, call, turn_ids });
+  btn.disabled = false;
+  if (data.ok) { VOICE_SEL.clear(); VOICE_SIG.turns = ''; }
+  loadVoices();
+}
+
+function voiceNameChanged() {
+  const n = document.getElementById('voiceName').value.trim();
+  const p = VOICE_PEOPLE.find(x => x.name.toLowerCase() === n.toLowerCase());
+  document.getElementById('voiceCall').placeholder = p ? `AI gọi là (để trống = giữ “${p.call}”)` : 'AI gọi là (VD: anh Luật)';
+  document.getElementById('callHints').innerHTML = n ? CALL_HINTS.map(h => `<option value="${esc(h + ' ' + n)}">`).join('') : '';
+}
+
+(() => {
+  const dlg = document.getElementById('voiceDialog');
+  dlg.addEventListener('close', () => {
+    clearInterval(VOICE_TIMER); VOICE_TIMER = null;
+    document.body.appendChild(document.getElementById('toast'));
+  });
+  dlg.addEventListener('click', e => { if (e.target === dlg) closeVoiceSettings(); });  // bấm ra nền tối
+  document.getElementById('voiceName').addEventListener('input', voiceNameChanged);
+  document.getElementById('voiceName').addEventListener('keydown', e => { if (e.key === 'Enter') assignVoiceTurns(); });
+  document.getElementById('voiceCall').addEventListener('keydown', e => { if (e.key === 'Enter') assignVoiceTurns(); });
+  document.getElementById('voiceTurns').addEventListener('change', e => {
+    const id = e.target.dataset && e.target.dataset.turn;
+    if (!id) return;
+    if (e.target.checked) VOICE_SEL.add(id); else VOICE_SEL.delete(id);
+    updateVoiceAssignBtn();
+  });
+  const people = document.getElementById('voicePeople');
+  const saveCall = async id => {
+    const input = people.querySelector(`input[data-id="${CSS.escape(id)}"]`);
+    const call = input ? input.value.trim() : '';
+    if (!call) { toast('Nhập cách AI gọi người này', true); if (input) input.focus(); return; }
+    const data = await voicePost(`api/voices/${encodeURIComponent(id)}/update`, { call });
+    if (data.ok && input) input.dataset.orig = call;
+  };
+  people.addEventListener('click', async e => {
+    const btn = e.target.closest('button[data-act]');
+    if (!btn) return;
+    const id = btn.dataset.id, p = VOICE_PEOPLE.find(x => x.id === id);
+    if (btn.dataset.act === 'save') await saveCall(id);
+    else if (btn.dataset.act === 'del' && p && confirm(`Xóa toàn bộ ${p.samples} mẫu giọng của ${p.name}? AI sẽ không nhận ra giọng người này nữa.`))
+      await voicePost(`api/voices/${encodeURIComponent(id)}/delete`);
+  });
+  people.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && e.target.matches('input[data-id]')) { e.preventDefault(); saveCall(e.target.dataset.id); }
+  });
+})();
 
 async function refresh() {
   try {
@@ -239,6 +550,7 @@ async function refresh() {
     mode.style.color = data.has_api_key ? 'var(--ok)' : 'var(--warn)';
     document.getElementById('logfile').textContent = data.log_file;
     document.getElementById('devices').innerHTML = renderDevices(data.devices || []);
+    renderCameras(data.cameras || []);
     if (data.logs.length > 0) {
       document.getElementById('logs').innerHTML = data.logs.slice().reverse().map(l =>
         `<div class="msg">
@@ -257,5 +569,6 @@ async function refresh() {
 }
 
 loadSettings().catch(e => toast('Không tải được cài đặt: ' + e, true));
+loadPeople().catch(e => toast('Không tải được danh sách khuôn mặt: ' + e, true));
 refresh();
 setInterval(refresh, 700);

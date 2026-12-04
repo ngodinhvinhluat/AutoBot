@@ -1,5 +1,6 @@
 """
-Nhận dạng giọng nói bằng ElevenLabs Scribe (POST /v1/speech-to-text), dùng chung khóa ELEVENLABS_API_KEY với TTS.
+Nhận dạng giọng nói bằng ElevenLabs Scribe (POST /v1/speech-to-text).
+Khóa: ELEVENLABS_STT_API_KEY (khóa riêng có quyền Speech to Text); không đặt thì dùng chung ELEVENLABS_API_KEY với TTS.
 Gửi thẳng PCM 16kHz/16-bit/mono (file_format=pcm_s16le_16) -> không phải đóng gói WAV/FLAC như Google STT.
 """
 import time
@@ -9,7 +10,7 @@ import requests
 
 from autobot.config.store import CFG
 from autobot.core.logger import write_log
-from autobot.tts.elevenlabs_engine import API_BASE, api_key
+from autobot.tts.elevenlabs_engine import API_BASE, api_key as tts_api_key
 
 _TIMEOUT = (5, 20)  # (kết nối, đọc) giây
 
@@ -18,6 +19,12 @@ _TIMEOUT = (5, 20)  # (kết nối, đọc) giây
 _PERMANENT_STATUS = (400, 401, 402, 403, 404, 422)
 _BLOCK_RETRY_SECONDS = 600
 _blocked: Dict[Tuple[str, str], float] = {}
+
+
+def api_key() -> str:
+    """Khóa riêng cho STT (ELEVENLABS_STT_API_KEY), không có thì dùng chung khóa TTS"""
+    from autobot.core.secrets import get_secret
+    return get_secret("ELEVENLABS_STT_API_KEY") or tts_api_key()
 
 
 def _language_code() -> str:
@@ -32,7 +39,7 @@ def scribe_transcribe(pcm16k: bytes) -> Optional[str]:
     """
     key = api_key()
     if not key:
-        write_log("STT_WARN", "Chọn STT ElevenLabs nhưng chưa có ELEVENLABS_API_KEY -> dùng Google STT")
+        write_log("STT_WARN", "Chọn STT ElevenLabs nhưng chưa có ELEVENLABS_STT_API_KEY / ELEVENLABS_API_KEY -> dùng Google STT")
         return None
     model = CFG["elevenlabs_stt_model"]
     block_key = (key, model)

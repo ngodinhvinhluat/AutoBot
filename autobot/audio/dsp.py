@@ -1,6 +1,13 @@
-"""Các bộ lọc DSP cho giọng nói: thông dải 300-3400Hz, khử ù 50Hz, AGC, đóng gói WAV gửi STT."""
+"""
+Các bộ lọc DSP cho giọng nói: thông dải 300-3400Hz (cho VAD), chặn tần thấp 80Hz, khử ù 50Hz, AGC, đóng gói WAV gửi STT.
+
+Âm gửi STT mặc định KHÔNG lọc thông dải 300-3400Hz: các model STT học trên âm đủ dải 16kHz, cắt trên 3.4kHz làm mất
+phụ âm xát (s/x, ch/tr) - đo trên bản ghi giọng thật, lọc thông dải làm mất chữ ở 3/11 đoạn, chỉ giúp 1/11.
+Lọc thông dải vẫn dùng cho VAD (đo năng lượng giọng, bỏ ù/quạt) và bật lại được bằng cài đặt stt_bandpass để so sánh.
+"""
 import io
 import wave
+from typing import Optional
 
 import numpy as np
 from scipy.signal import butter, iirnotch, sosfilt
@@ -15,6 +22,9 @@ VOICE_BANDPASS_SOS = butter(
     btype="bandpass",
     output="sos",
 )
+
+# Chặn tần thấp 80Hz cho âm gửi STT: bỏ DC / rung bàn / ù dưới dải giọng, giữ nguyên toàn bộ dải trên
+STT_HIGHPASS_SOS = butter(N=2, Wn=80.0 / (SAMPLE_RATE / 2.0), btype="highpass", output="sos")
 
 
 def _build_hum_notch_sos() -> np.ndarray:
@@ -37,16 +47,23 @@ def filter_voice_bandpass(samples: np.ndarray) -> np.ndarray:
     return np.clip(filtered, -32767, 32767).astype(np.int16)
 
 
-def clean_and_normalize_pcm(pcm_data: bytes) -> bytes:
-    """Khử ù 50Hz + Lọc thông dải giọng nói (300Hz - 3400Hz) + Tự động chuẩn hóa biên độ (AGC)"""
+def clean_and_normalize_pcm(pcm_data: bytes, bandpass: Optional[bool] = None, hum_notch: Optional[bool] = None) -> bytes:
+    """
+    Chuẩn bị âm gửi STT: (khử ù 50Hz nếu bật) + chặn tần thấp 80Hz + tự chuẩn hóa biên độ (AGC).
+    bandpass=True: lọc thông dải 300-3400Hz như bản cũ. None = theo cài đặt stt_bandpass / hum_notch.
+    """
     raw_samples = np.frombuffer(pcm_data, dtype=np.int16)
     if len(raw_samples) == 0:
         return pcm_data
+    if bandpass is None:
+        bandpass = bool(CFG["stt_bandpass"])
+    if hum_notch is None:
+        hum_notch = bool(CFG["hum_notch"])
 
     samples = raw_samples.astype(np.float32)
-    if CFG["hum_notch"]:
+    if hum_notch:
         samples = sosfilt(HUM_NOTCH_SOS, samples)
-    filtered = sosfilt(VOICE_BANDPASS_SOS, samples)
+    filtered = sosfilt(VOICE_BANDPASS_SOS if bandpass else STT_HIGHPASS_SOS, samples)
     peak = np.max(np.abs(filtered))
     if peak > 200:
         gain = min(26000.0 / peak, 10.0)

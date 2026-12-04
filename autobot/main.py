@@ -7,7 +7,7 @@ from fastapi.staticfiles import StaticFiles
 
 from autobot.ai import providers
 from autobot.ai.gemini_client import get_active_api_key, get_gemini_client
-from autobot.api import auth, dashboard, settings, ws_audio
+from autobot.api import auth, dashboard, faces, settings, voices, ws_audio, ws_camera
 from autobot.config.store import CFG, load_settings
 from autobot.core.logger import EndpointFilter, write_log
 from autobot.core.paths import LOG_FILE_PATH, SETTINGS_FILE, WEB_DIR
@@ -24,6 +24,9 @@ def create_app() -> FastAPI:
     app.include_router(dashboard.router)
     app.include_router(settings.router)
     app.include_router(ws_audio.router)
+    app.include_router(faces.router)
+    app.include_router(voices.router)
+    app.include_router(ws_camera.router)
     app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
     return app
 
@@ -48,6 +51,10 @@ def _warm_up() -> str:
     if CFG["gender_detect"]:
         from autobot.audio.gender import preload_in_background
         preload_in_background()
+    # Model nhận diện người nói (dấu giọng): nạp ở nền, lần đầu tải ~84MB
+    if CFG["speaker_recognition"]:
+        from autobot.audio import speaker
+        speaker.preload_in_background()
     # Chỉ nạp sẵn VieNeu khi bật giọng đọc (tắt thì khởi động nhanh hơn ~15-25s; vẫn nạp muộn nếu kết nối nào xin tts=on)
     if CFG["tts_engine"] == "vieneu" and CFG["tts_output"]:
         try:

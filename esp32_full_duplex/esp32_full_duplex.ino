@@ -12,6 +12,8 @@
  *           (?buf=...) để Server gửi theo nhịp phát, không đổ dồn làm tràn bộ đệm (nguyên nhân giật tiếng).
  *           Cần bật PSRAM khi nạp: Tools > PSRAM > "OPI PSRAM" (ESP32-S3 N16R8).
  * - Bước 5: Đàm thoại nhiều lượt giữ nguyên ngữ cảnh cuộc trò chuyện trên Gemini AI Server.
+ * - Âm lượng loa chỉnh bằng giọng nói ("to lên", "nhỏ lại chút", "âm lượng 50%"): Server nhận ra lệnh và gửi
+ *   "VOL:<0-100>"; ESP32 nhân hệ số biên độ vào từng mẫu PCM trước khi đẩy ra I2S, lưu mức vào NVS.
  * ======================================================================================
  */
 
@@ -24,6 +26,7 @@
 #include <esp_heap_caps.h>
 #include <Wire.h>
 #include <U8g2lib.h>
+#include <Preferences.h>
 
 // ================= 1. CẤU HÌNH WIFI & SERVER =================
 // WiFi và địa chỉ hạ tầng thật đặt trong secrets.h (cùng thư mục, đã .gitignore - không đẩy lên Git):
@@ -116,6 +119,7 @@ char wsFullPath[192];
 #define RINGBUF_SIZE_INTERNAL (32 * 1024)   // Dự phòng khi không có PSRAM: ~1 giây âm thanh
 #define MIC_GAIN_FACTOR   2             // Hệ số khuếch đại giọng thu từ INMP441
 #define ADC_PIN           1             // Chỉ dùng ở chế độ mock (ESP32-S3 không có GPIO34)
+#define VOLUME_DEFAULT    100           // Âm lượng loa lần đầu nạp firmware (%), sau đó lấy mức đã lưu trong NVS
 
 WebSocketsClient webSocket;
 RingbufHandle_t spkRingBuf = NULL;
@@ -150,6 +154,25 @@ volatile uint32_t lastTtfaMs = 0;        // Độ trễ từ START_OF_TTS tới 
 char ipStr[16] = "-";
 volatile uint8_t wifiProblem = 0;        // 0: chưa rõ, 1: không thấy mạng, 2: thấy mạng nhưng không vào được
 volatile uint32_t turnPlayedBytes = 0;   // Số byte PCM đã thực sự phát ra loa trong lượt hiện tại
+
+// ================= ÂM LƯỢNG LOA (chỉnh bằng giọng nói qua Server: "VOL:<0-100>") =================
+// Tai người cảm nhận âm lượng theo thang logarit -> hệ số biên độ = (v/100)^2 cho cảm giác to/nhỏ đều tay
+// (50% -> x0.25 = -12dB, 10% -> x0.01 = -40dB). Hệ số lưu dạng Q15 để nhân số nguyên trong task phát.
+Preferences prefs;
+volatile uint8_t spkVolumePct = VOLUME_DEFAULT;
+volatile int32_t spkGainQ15 = 32768;
+volatile unsigned long volChangedMs = 0; // Lần cuối đổi âm lượng -> OLED hiện mức mới vài giây
+
+void setVolume(int pct, bool save) {
+  pct = constrain(pct, 0, 100);
+  float g = (pct / 100.0f) * (pct / 100.0f);
+  spkGainQ15 = (int32_t)lroundf(g * 32768.0f);
+  spkVolumePct = (uint8_t)pct;
+  if (save) {
+    prefs.putUChar("vol", (uint8_t)pct);
+    volChangedMs = millis();
+  }
+}
 
 inline void setState(BotState s) {
   botState = s;
@@ -452,6 +475,8 @@ void oledTask(void* parameter) {
 #else
     snprintf(line, sizeof(line), "%s:%u", ws_host, ws_port);
 #endif
+    bool showVol = volChangedMs != 0 && now - volChangedMs < 3000;
+    if (showVol) snprintf(line, sizeof(line), "Am luong %u%%", (unsigned)spkVolumePct);  // vừa đổi âm lượng
     if (isConnected) {
       oled.drawBox(0, 0, 128, 11);
       oled.setDrawColor(0);
@@ -459,6 +484,10 @@ void oledTask(void* parameter) {
       oled.drawFrame(0, 0, 128, 11);
     }
     oled.drawStr(2, 9, line);
+    if (showVol) {
+      oled.drawFrame(80, 3, 32, 5);                                 // Thanh mức âm lượng cạnh chữ
+      oled.drawBox(81, 4, (int)(30 * spkVolumePct / 100), 3);
+    }
     drawWifiBars(116, 10);
     oled.setDrawColor(1);
 
@@ -571,13 +600,15 @@ void speakerPlayTask(void* parameter) {
 
     if (item != NULL && itemSize > 0) {
       if (!USE_MOCK_HARDWARE) {
-        // Nhân đôi mẫu mono -> khung stereo (L = R) để MAX98357A phát đủ âm lượng
+        // Nhân hệ số âm lượng rồi nhân đôi mẫu mono -> khung stereo (L = R) để MAX98357A phát đủ âm lượng
         static int16_t stereoBuf[2048];                 // 1024 mẫu mono (2048 byte) -> 2048 mẫu stereo
         const int16_t* mono = (const int16_t*)item;
         size_t n = itemSize / 2;
+        const int32_t gain = spkGainQ15;                // gain <= 1.0 nên không thể tràn 16-bit
         for (size_t i = 0; i < n; i++) {
-          stereoBuf[2 * i] = mono[i];
-          stereoBuf[2 * i + 1] = mono[i];
+          int16_t v = (int16_t)(((int32_t)mono[i] * gain) >> 15);
+          stereoBuf[2 * i] = v;
+          stereoBuf[2 * i + 1] = v;
         }
         size_t bytesWritten = 0;
         i2s_write(I2S_SPK_PORT, stereoBuf, n * 2 * sizeof(int16_t), &bytesWritten, portMAX_DELAY);
@@ -643,6 +674,12 @@ void webSocketEvent(WStype_t type, uint8_t* payload, size_t length) {
       isPlayingTTS = false;
       endOfTtsReceived = false;
       setState(ST_LISTENING);
+      {
+        // Báo mức âm lượng hiện tại -> Server bật nhận lệnh "to lên / nhỏ lại" cho thiết bị này
+        char volMsg[12];
+        snprintf(volMsg, sizeof(volMsg), "VOL:%u", (unsigned)spkVolumePct);
+        webSocket.sendTXT(volMsg);
+      }
       break;
 
     case WStype_TEXT: {
@@ -655,6 +692,15 @@ void webSocketEvent(WStype_t type, uint8_t* payload, size_t length) {
       if (length > 3 && memcmp(payload, "AI:", 3) == 0) {
         addAiClause((const char*)payload + 3, length - 3, turnRxBytes);
         Serial.printf("[AI] %.*s\n", (int)(length - 3), (const char*)payload + 3);
+        break;
+      }
+
+      // Lệnh đổi âm lượng loa (Server gửi ngay sau START_OF_TTS, trước câu xác nhận -> nghe được mức mới)
+      if (length > 4 && memcmp(payload, "VOL:", 4) == 0) {
+        char num[8];
+        copyUtf8(num, (const char*)payload + 4, length - 4, sizeof(num));
+        setVolume(atoi(num), true);
+        Serial.printf("[VOL] Âm lượng loa: %u%% (hệ số %.3f)\n", (unsigned)spkVolumePct, spkGainQ15 / 32768.0f);
         break;
       }
 
@@ -706,6 +752,11 @@ void webSocketEvent(WStype_t type, uint8_t* payload, size_t length) {
 void setup() {
   Serial.begin(115200);
   pinMode(PTT_BUTTON_PIN, INPUT_PULLUP);
+
+  // Âm lượng loa đã lưu từ lần chỉnh trước (NVS giữ qua mất điện)
+  prefs.begin("autobot", false);
+  setVolume(prefs.getUChar("vol", VOLUME_DEFAULT), false);
+  Serial.printf("[VOL] Âm lượng loa: %u%%\n", (unsigned)spkVolumePct);
 
   // Khởi tạo RingBuffer 32KB kiểu BYTEBUFFER phục vụ Streaming Chunk TTS
   // Ưu tiên PSRAM (bộ đệm lớn), không có thì dùng RAM nội 32KB
