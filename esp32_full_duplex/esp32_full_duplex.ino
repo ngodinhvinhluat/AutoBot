@@ -57,15 +57,15 @@ const char* password = WIFI_PASSWORD;
 #endif
 // Chọn Server mà ESP32 kết nối:
 //   SERVER_LAN   : thẳng IP LAN máy chạy server.py (ws, cổng 8000)
-//   SERVER_NGROK : qua Internet bằng domain ngrok (wss, cổng 443). Máy chạy server.py phải bật
-//                  ngrok http --url=https://unexpired-dugout-bush.ngrok-free.dev 8000
+//   SERVER_NGROK : qua Internet bằng domain ngrok (wss, cổng 443). Máy chủ AutoBot chạy agent ngrok (container `ngrok`)
+//                  trỏ https://unexpired-dugout-bush.ngrok-free.dev -> cổng 8000
 //   SERVER_K3S   : pod AutoBot trên k3s, đi qua Traefik (ws, cổng 80). ESP32 phải ra được IP node và phân giải được K3S_HOST
 //   SERVER_REMOTE: server.py chạy trên máy khác (REMOTE_HOST), nối thẳng IP (ws, cổng 8000)
 #define SERVER_LAN   0
 #define SERVER_NGROK 1
 #define SERVER_K3S   2
 #define SERVER_REMOTE 3
-#define SERVER_MODE  SERVER_REMOTE
+#define SERVER_MODE  SERVER_NGROK
 #define USE_TLS (SERVER_MODE == SERVER_NGROK)
 #if SERVER_MODE == SERVER_NGROK
 const char* ws_host = "unexpired-dugout-bush.ngrok-free.dev";
