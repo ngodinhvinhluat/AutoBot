@@ -7,7 +7,7 @@ Mỗi kết nối thiết bị có 1 VoiceActivityDetector:
 """
 from collections import deque
 from dataclasses import dataclass
-from typing import Deque, Optional
+from typing import Any, Deque, Optional
 
 import numpy as np
 
@@ -30,6 +30,7 @@ class CapturedSpeech:
     spoken_sec: float
     max_rms: int = 0
     max_peak: int = 0
+    live_stt: Any = None  # phiên nhận giọng realtime đã nghe câu này trong lúc nói (stt/elevenlabs_realtime.py)
 
 
 @dataclass
@@ -75,6 +76,10 @@ class VoiceActivityDetector:
             self._buffer.extend(chunk)
             return None
         return self._step(chunk, lv)
+
+    def buffered_pcm(self) -> bytes:
+        """Âm thanh câu đang thu (gồm ~640ms trước lúc VAD bật) - để gửi trước cho nhận giọng realtime"""
+        return bytes(self._buffer)
 
     def flush(self) -> CapturedSpeech:
         self.is_speaking = False

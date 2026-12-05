@@ -24,6 +24,7 @@ from autobot.conversation.sessions import get_device_session
 from autobot.conversation.turn import TurnContext, process_turn
 from autobot.core.logger import write_log
 from autobot.devices import registry
+from autobot.stt.elevenlabs_realtime import RealtimeSTT
 from autobot.tts.playback import send_lead_for_buffer
 
 router = APIRouter()
@@ -85,6 +86,7 @@ async def audio_endpoint(websocket: WebSocket):
     # ping -> rớt kết nối sau ~20s (lượt dài hơn từ khi gửi PCM theo nhịp phát). Mic gửi lên trong lúc AI đang
     # trả lời bị bỏ qua (half-duplex), tránh tiếng AI dội vào mic bị nhận nhầm thành câu nói mới.
     turn_task: Optional[asyncio.Task] = None
+    live_stt: Optional[RealtimeSTT] = None  # phiên nhận giọng realtime của câu đang nói
 
     def busy() -> bool:
         return turn_task is not None and not turn_task.done()
@@ -111,7 +113,19 @@ async def audio_endpoint(websocket: WebSocket):
                 rx_monitor.add(len(chunk))
                 if busy():
                     continue
+                was_speaking = vad.is_speaking
                 speech = vad.feed(chunk)
+                # Nhận giọng realtime: VAD vừa bật -> mở phiên, gửi trước phần đã đệm; đang nói -> gửi từng gói
+                if live_stt is None and vad.is_speaking and not was_speaking:
+                    live_stt = RealtimeSTT.start(vad.buffered_pcm())
+                elif live_stt is not None and (vad.is_speaking or speech is not None):
+                    live_stt.feed(chunk)
+                if live_stt is not None and speech is not None:
+                    live_stt.commit()
+                    speech.live_stt, live_stt = live_stt, None
+                elif live_stt is not None and not vad.is_speaking:  # VAD bỏ đoạn quá ngắn
+                    live_stt.cancel()
+                    live_stt = None
                 lv = vad.levels
                 if lv is not None:
                     dev.update(floor=lv.floor, start_thr=lv.start_thr, cont_thr=lv.cont_thr, level=lv.smooth_rms)
@@ -134,6 +148,8 @@ async def audio_endpoint(websocket: WebSocket):
     except WebSocketDisconnect:
         write_log("WS_DISCONNECT", "Thiết bị đã ngắt kết nối.")
     finally:
+        if live_stt is not None:
+            live_stt.cancel()
         if busy():
             turn_task.cancel()
             with contextlib.suppress(BaseException):

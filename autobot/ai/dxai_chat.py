@@ -25,6 +25,7 @@ from autobot.core.secrets import get_secret
 
 REQUEST_TIMEOUT_SECONDS = 30
 STREAM_TIMEOUT = (5, 20)  # (kết nối, chờ giữa 2 mẩu) giây
+SLOW_FIRST_TEXT_SECONDS = 4.0  # chữ đầu chậm hơn mức này -> ghi X-Correlation-Id để đội DxAI tra (thường 1.7-2.6s)
 
 
 def get_dxai_api_key() -> str:
@@ -64,6 +65,8 @@ class DxAIChatTurn:
         self.first_text: Optional[float] = None
         self.chunks = 0
         self.streamed = True
+        self.model_start: Optional[float] = None  # lúc DxAI bắt đầu chạy model (ai.node Running); chậm = nghẽn phía nền tảng
+        self.correlation_id = ""                  # X-Correlation-Id: gửi đội DxAI tra log khi lượt chậm
         self._stop = threading.Event()
 
     def _request(self, path: str, **kw: Any) -> requests.Response:
@@ -97,6 +100,7 @@ class DxAIChatTurn:
                 if resp.status_code in (404, 405):
                     raise _StreamUnsupported()
                 resp.raise_for_status()
+                self.correlation_id = resp.headers.get("X-Correlation-Id", "")
                 event, data_lines = "", []
                 for raw in resp.iter_lines(decode_unicode=False):
                     if self._stop.is_set():
@@ -127,6 +131,8 @@ class DxAIChatTurn:
         if event == "ai.token":
             if obj.get("delta"):
                 push(("delta", obj["delta"]))
+        elif event == "ai.node" and obj.get("status") == "Running":
+            push(("running", None))
         elif event == "done":
             push(("done", obj.get("content") or obj.get("message") or ""))
         elif "error" in event.lower() or obj.get("status") == "Failed" or obj.get("errorMessages"):
@@ -161,7 +167,10 @@ class DxAIChatTurn:
         try:
             while True:
                 kind, value = await queue.get()
-                if kind == "delta":
+                if kind == "running":
+                    if self.model_start is None:
+                        self.model_start = time.perf_counter() - self.t0
+                elif kind == "delta":
                     got_delta = True
                     await self._emit_text(chunker, value, emit)
                 elif kind == "done":
@@ -195,12 +204,20 @@ class DxAIChatTurn:
             await emit(clause)
 
     def describe(self) -> str:
-        ft = self.first_text
-        mode = (f"stream, chữ đầu sau {ft:.2f}s, {self.chunks} mẩu, " if ft is not None else "stream, ") \
-            if self.streamed else "không stream, "
+        ft, ms = self.first_text, self.model_start
+        if self.streamed:
+            mode = "stream, "
+            if ms is not None:
+                mode += f"bắt đầu chạy model sau {ms:.2f}s, "
+            if ft is not None:
+                mode += f"chữ đầu sau {ft:.2f}s, {self.chunks} mẩu, "
+        else:
+            mode = "không stream, "
+        slow = (ft or self.elapsed) >= SLOW_FIRST_TEXT_SECONDS
+        note = f" | ⚠️ chậm" + (f" - X-Correlation-Id {self.correlation_id}" if self.correlation_id else "") if slow else ""
         return (
             f"DxAI agent {self.cfg['agent']} @ {self.cfg['base_url']}: {mode}xong sau {self.elapsed:.2f}s | "
-            f"Ngữ cảnh: {len(self.history) // 2} lượt trước"
+            f"Ngữ cảnh: {len(self.history) // 2} lượt trước{note}"
         )
 
     def save_to_history(self) -> None:

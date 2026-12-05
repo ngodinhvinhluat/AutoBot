@@ -61,7 +61,13 @@ async def process_turn(ctx: TurnContext, speech: CapturedSpeech) -> None:
     gender_task = asyncio.create_task(detect_gender_async(speech.pcm))
     # Nhận diện người nói (dấu giọng ECAPA, ~0.1-0.3s) cũng chạy song song, trên luồng riêng của nó
     speaker_task = asyncio.create_task(speaker.identify_async(speech.pcm))
-    user_text, stt_name = await asyncio.to_thread(transcribe, speech.pcm)
+    user_text: Optional[str] = None
+    live = speech.live_stt
+    if live is not None:  # đã nghe trong lúc người dùng nói -> chỉ chờ chữ chốt (~0.25s)
+        user_text = await live.result()
+        stt_name = f"ElevenLabs {live.model} realtime, mở {live.connect_seconds:.2f}s, {live.partials} partial"
+    if user_text is None:  # không có phiên realtime / lỗi / quá hạn -> gửi cả đoạn như cũ
+        user_text, stt_name = await asyncio.to_thread(transcribe, speech.pcm)
     stt_elapsed = time.perf_counter() - t_stt
 
     if not user_text:

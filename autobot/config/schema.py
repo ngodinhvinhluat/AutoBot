@@ -243,6 +243,11 @@ SETTINGS_SCHEMA: List[Dict[str, Any]] = [
     {"group": G_VAD, "show_if": {"stt_engine": ["elevenlabs"]},
      "key": "elevenlabs_stt_model", "type": "select", "default": "scribe_v2", "label": "Model Scribe",
      "options": [["scribe_v2", "Scribe v2 — mặc định"], ["scribe_v3", "Scribe v3 — mới hơn"]]},
+    {"group": G_VAD, "show_if": {"stt_engine": ["elevenlabs"]},
+     "key": "elevenlabs_stt_realtime", "type": "bool", "default": True,
+     "label": "Nhận giọng realtime (nhanh hơn ~0.6s)",
+     "help": "Gửi âm thanh lên Scribe v3 Live ngay trong lúc đang nói; chốt câu xong chữ về sau ~0.25s thay vì ~0.85s. "
+             "Đo trên bản ghi thật: chữ khớp bản gửi cả đoạn. Lỗi / quá 1.5s thì tự gửi cả đoạn như cũ (Model Scribe ở trên)."},
     {"group": G_VAD, "key": "stt_language", "type": "select", "default": "vi-VN",
      "label": "Ngôn ngữ nhận dạng giọng nói",
      "options": [["vi-VN", "Tiếng Việt"], ["en-US", "English (US)"]]},
