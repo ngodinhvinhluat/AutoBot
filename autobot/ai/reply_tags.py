@@ -8,7 +8,7 @@ import re
 from dataclasses import dataclass
 from typing import List
 
-MAX_TAG_CHARS = 200  # "[[" mà quá dài vẫn chưa thấy "]]" -> không phải thẻ, trả lại chữ như thường
+MAX_TAG_CHARS = 1500  # "[[" mà quá dài vẫn chưa thấy "]]" -> không phải thẻ, trả lại chữ như thường (thẻ HAT chứa cả lời bài)
 _TAG = re.compile(r"\[\[\s*([A-Za-z_]+)\s*(?::\s*(.*?))?\s*\]\]", re.S)
 
 

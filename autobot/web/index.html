@@ -45,6 +45,21 @@
     </div>
 
     <div class="card">
+      <h3>🎵 Thư viện nhạc</h3>
+      <div class="enroll" style="margin-top:0">
+        <div class="enrollrow">
+          <input type="text" id="musicTitle" maxlength="120" placeholder="Tên bài (VD: Jingle Bells)" autocomplete="off"/>
+          <input type="text" id="musicArtist" maxlength="120" placeholder="Ca sĩ / tác giả (không bắt buộc)" autocomplete="off"/>
+          <label class="button secondary" title="MP3 / OGG / FLAC / WAV, tối đa 40MB">⬆️ Tải file lên<input type="file" id="musicFile" accept="audio/*,.mp3,.ogg,.opus,.flac,.wav" hidden/></label>
+          <button class="secondary" id="musicFetch" onclick="fetchMusic()" title="Tìm bản thu public domain / CC trên Wikimedia Commons">🔎 Tự tìm & tải</button>
+        </div>
+        <div class="small muted">Bot mở bài khi được hỏi (“mở bài Jingle Bells”, “hát đi”...): tìm trong thư viện trước, chưa có thì tự tải bản thu hợp pháp (public domain / CC) nếu bật trong Cài đặt.
+          Nhạc Việt / nhạc pop hiện đại thì tải MP3 của bạn lên.</div>
+      </div>
+      <div id="tracks" class="people muted small">Đang tải...</div>
+    </div>
+
+    <div class="card">
       <h3>⚙️ Cài đặt <span class="small muted">(áp dụng ngay, tự lưu)</span></h3>
       <div class="actions">
         <input type="text" id="testText" placeholder="Câu đọc thử (để trống = câu mặc định)"/>

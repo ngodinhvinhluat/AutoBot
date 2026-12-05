@@ -72,9 +72,11 @@ SETTINGS_SCHEMA: List[Dict[str, Any]] = [
              "👤/📚 cần khóa có quyền Voices: Read; giọng 📚 cần gói trả phí. Bấm ↻ để tải lại, không cần khởi động lại server."},
     {"group": G_TTS, "section": S_EL, "show_if": {"tts_engine": ["elevenlabs"]},
      "key": "elevenlabs_model", "type": "select",
-     "default": d.ELEVENLABS_MODEL if d.ELEVENLABS_MODEL in [m[0] for m in _EL_MODELS] else "eleven_flash_v2_5",
+     "default": d.ELEVENLABS_MODEL if d.ELEVENLABS_MODEL in [m[0] for m in _EL_MODELS] else "eleven_v4_turbo",
      "label": "Model", "options": _EL_MODELS,
-     "help": "Đo câu 5s: v4 cất tiếng sau ~1.5s, Flash v2.5 sau ~0.9s (khi bật phát dần)."},
+     "help": "Mẩu đầu (phát dần, đo từ VN): v4 Turbo ~0.6s, Flash ~0.7s, v4 ~1.3s. Model có 😄 đọc emoji trong câu trả lời "
+             "thành tiếng cười / thở dài thật ([laughs], [sighs]) và AI được phép chèn emoji; model khác thì bỏ emoji khi đọc. "
+             "Muốn cười rõ hơn: hạ Độ ổn định xuống ~0.3."},
     {"group": G_TTS, "section": S_EL, "show_if": {"tts_engine": ["elevenlabs"]},
      "key": "elevenlabs_speed", "type": "range", "default": 1.0, "min": 0.7, "max": 1.2, "step": 0.05, "unit": "×",
      "label": "Tốc độ đọc"},
@@ -106,6 +108,37 @@ SETTINGS_SCHEMA: List[Dict[str, Any]] = [
      "help": "Chuẩn hóa lên ~95% rồi tăng thêm (nén mềm). 6-9dB: to rõ; >12dB: dễ rè. "
              "Khi phát dần: chuẩn hóa theo đỉnh điển hình của giọng (tự học qua các câu)."},
 
+    # --- Nhạc & hát ---
+    {"group": G_TTS, "section": "Nhạc & hát", "key": "music_enabled", "type": "bool", "default": True,
+     "label": "Mở bài hát theo yêu cầu",
+     "help": "Người dùng muốn nghe bài nào (\"mở bài Jingle Bells\", \"hát đi\"...) thì AI chỉ đưa tên bài, server phát "
+             "từ 🎵 Thư viện nhạc (ô bên dưới Camera). Không có thì tự tìm bản thu hợp pháp (nếu bật bên dưới)."},
+    {"group": G_TTS, "section": "Nhạc & hát", "show_if": {"music_enabled": [True]},
+     "key": "music_online", "type": "bool", "default": True,
+     "label": "Tự tìm & tải bài chưa có",
+     "help": "Tìm trên Wikimedia Commons, chỉ lấy file public domain / CC0 / CC BY / CC BY-SA, ưu tiên bản ca đoàn "
+             "Singing Sergeants (luôn có lời), lưu vào thư viện kèm tác giả + giấy phép. Hợp với bài truyền thống (Giáng sinh, Happy Birthday, "
+             "nhạc cổ điển); nhạc Việt / nhạc pop hiện đại gần như không có -> tải MP3 của bạn lên thư viện."},
+    {"group": G_TTS, "section": "Nhạc & hát", "show_if": {"music_enabled": [True]},
+     "key": "music_max_seconds", "type": "range", "default": 30, "min": 15, "max": 600, "step": 15, "unit": "s",
+     "label": "Phát một đoạn dài",
+     "help": "Phát đoạn bắt đầu ngay trước câu hát đầu tiên (bỏ nhạc dạo), dài chừng này rồi nhỏ dần 2s cuối. "
+             "Trong lúc phát nhạc, mic tạm khóa như khi bot đang nói."},
+    {"group": G_TTS, "section": "Nhạc & hát", "key": "singing_enabled", "type": "bool", "default": True,
+     "label": "Cho bot sáng tác bài riêng",
+     "help": "Bài có tên người, chủ đề riêng (\"sáng tác bài mừng sinh nhật mẹ Lan\"): AI viết lời -> Eleven Music tạo "
+             "bài (~5-10s). Chỉ làm khi người dùng đồng ý / chủ động nhờ. Mặc định hát không nhạc nền, người dùng xin thì "
+             "thêm nhạc nền. Cần khóa ElevenLabs có quyền "
+             "Music và gói trả phí. Bài đã tạo được lưu lại, yêu cầu lại đúng bài thì phát ngay."},
+    {"group": G_TTS, "section": "Nhạc & hát", "show_if": {"singing_enabled": [True]},
+     "key": "song_seconds", "type": "range", "default": 30, "min": 15, "max": 90, "step": 5, "unit": "s",
+     "label": "Độ dài bài hát",
+     "help": "Bài dài thì tạo lâu hơn và tốn nhiều credit hơn (Eleven Music tính theo thời lượng)."},
+    {"group": G_TTS, "section": "Nhạc & hát", "show_if": {"singing_enabled": [True]},
+     "key": "music_model", "type": "select", "default": "music_v2_5",
+     "label": "Model tạo nhạc",
+     "options": [["music_v2_5", "Music v2.5 — mới nhất"], ["music_v2", "Music v2"]]},
+
     # --- Chung ---
     {"group": G_AI, "section": S_COMMON, "key": "ai_provider", "type": "select", "default": d.AI_PROVIDER,
      "label": "Nhà cung cấp AI",
@@ -116,10 +149,11 @@ SETTINGS_SCHEMA: List[Dict[str, Any]] = [
      "help": "Ngữ cảnh gắn theo thiết bị: ESP32 mất kết nối rồi vào lại vẫn nhớ. Không nói gì 30 phút thì bắt đầu cuộc trò chuyện mới."},
 
     # --- Xưng hô theo giọng ---
-    {"group": G_AI, "section": S_VOICE, "key": "gender_detect", "type": "bool", "default": True,
+    {"group": G_AI, "section": S_VOICE, "key": "gender_detect", "type": "bool", "default": False,
      "label": "Xưng anh / chị theo giọng người nói",
      "help": "Mỗi lượt, server đoán nam/nữ từ 3s to nhất của câu nói (model ECAPA chạy trên máy, không gọi API, ~0.1s) "
-             "rồi gửi ghi chú cho AI. Chưa chắc thì xưng \"bạn\". Lần đầu tải model ~63MB."},
+             "rồi gửi ghi chú cho AI. Chưa chắc thì xưng \"bạn\". Lần đầu tải model ~63MB. "
+             "Mặc định TẮT: qua mic ESP32 hay đoán sai (giọng nam bị chấm nữ 0.94)."},
     {"group": G_AI, "section": S_VOICE, "show_if": {"gender_detect": [True]},
      "key": "gender_female_threshold", "type": "range", "default": 0.9, "min": 0.5, "max": 0.99, "step": 0.01,
      "label": "Ngưỡng coi là nữ (P nữ ≥)",
@@ -132,7 +166,7 @@ SETTINGS_SCHEMA: List[Dict[str, Any]] = [
     {"group": G_AI, "section": S_VOICE, "key": "speaker_recognition", "type": "bool", "default": True,
      "label": "Nhận ra người quen qua giọng nói",
      "help": "Đăng ký ở ⚙️ Cài đặt (góc trên). Giọng khớp người đã đăng ký -> AI gọi theo cách gọi của người đó; "
-             "không khớp -> xưng anh/chị theo giọng như trên. Chỉ lưu dấu giọng, không lưu âm thanh. Lần đầu tải model ~84MB. "
+             "không khớp -> xưng anh/chị theo giọng như trên (nếu bật). Chỉ lưu dấu giọng, không lưu âm thanh. Lần đầu tải model ~84MB. "
              "Không dùng để xác thực: phát lại bản ghi âm là qua mặt được."},
     {"group": G_AI, "section": S_VOICE, "show_if": {"speaker_recognition": [True]},
      "key": "speaker_match_threshold", "type": "range", "default": 0.55, "min": 0.4, "max": 0.9, "step": 0.01,
@@ -144,6 +178,16 @@ SETTINGS_SCHEMA: List[Dict[str, Any]] = [
      "key": "speaker_margin", "type": "range", "default": 0.1, "min": 0.0, "max": 0.3, "step": 0.01,
      "label": "Cách biệt tối thiểu với người giống thứ hai",
      "help": "Hai người giọng gần nhau thì không đoán bừa. Đo thử: 0.10 giảm người lạ bị nhận nhầm từ ~50% xuống ~10%."},
+    {"group": G_AI, "section": S_VOICE, "show_if": {"speaker_recognition": [True]},
+     "key": "speaker_short_seconds", "type": "range", "default": 2.5, "min": 0.0, "max": 5.0, "step": 0.1,
+     "label": "Câu ngắn hơn (giây) thì siết cách biệt",
+     "help": "Câu ngắn (\"Alo\", \"Có nhận ra tôi không?\") cho dấu giọng kém chắc: qua mic ESP32 câu ~2s của cùng một người "
+             "chỉ giống nhau 0.24-0.58. 0 = không phân biệt câu ngắn."},
+    {"group": G_AI, "section": S_VOICE, "show_if": {"speaker_recognition": [True]},
+     "key": "speaker_short_margin", "type": "range", "default": 0.15, "min": 0.0, "max": 0.4, "step": 0.01,
+     "label": "Cách biệt tối thiểu với câu ngắn",
+     "help": "Câu ngắn phải hơn người giống thứ hai ít nhất chừng này mới gọi tên (lấy số lớn hơn giữa hai mức cách biệt). "
+             "VD Luật bị nhận nhầm thành Phong 0.59 / cách biệt 0.13 -> với 0.15 thành \"người lạ\" thay vì gọi sai tên."},
     {"group": G_AI, "section": S_VOICE, "show_if": {"speaker_recognition": [True]},
      "key": "speaker_voice_enroll", "type": "bool", "default": True,
      "label": "Cho tự đăng ký bằng lời nói",

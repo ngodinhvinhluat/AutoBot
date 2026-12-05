@@ -4,6 +4,8 @@ Tự ghi nhớ / quên giọng nói khi người dùng muốn — AI (DxAI / Gem
 1. Mỗi lượt, ai_rule() thêm vào ghi chú gửi kèm câu nói: giọng này đã nhớ là ai / chưa nhớ, và quy tắc:
    người đang nói muốn được nhớ giọng (nói kiểu gì cũng được) hoặc người CHƯA quen tự giới thiệu tên
    -> AI trả lời tự nhiên + chèn thẻ [[NHO_GIONG: tên | cách gọi]] ở cuối; muốn quên -> [[QUEN_GIONG]].
+   Quên giọng phải qua 2 bước: [[HOI_QUEN_GIONG]] (AI hỏi lại) rồi lượt sau mới [[QUEN_GIONG]] -> 1 câu nói thử
+   không xóa mất cả hồ sơ. Người đang trò chuyện (speaker_track) đã xác nhận thì dùng người đó dù câu này điểm thấp.
 2. Server tách thẻ khỏi câu trả lời (ai/reply_tags.py, không đọc ra loa) rồi apply_tags() lưu dấu giọng của
    CHÍNH lượt đó. AI chỉ quyết định Ý ĐỊNH; server vẫn kiểm tra giọng (chống mạo danh):
    tên đã có mà giọng không khớp người đó -> không lưu; giọng đang khớp người KHÁC -> không tạo tên mới.
@@ -26,6 +28,7 @@ import numpy as np
 from autobot.ai.reply_tags import ReplyTag
 from autobot.audio import voice_db
 from autobot.config.store import CFG
+from autobot.conversation import speaker_track
 from autobot.core.logger import write_log
 
 FOLLOWUP_SAMPLES = 5
@@ -45,6 +48,8 @@ RESTART_WINDOW = 1800
 MAX_NAME_WORDS = 4
 TAG_ENROLL = "NHO_GIONG"
 TAG_FORGET = "QUEN_GIONG"
+TAG_ASK_FORGET = "HOI_QUEN_GIONG"   # bước 1 của quên giọng: AI hỏi lại cho chắc -> server ghi nhận đang chờ xác nhận
+FORGET_CONFIRM_SECONDS = 180        # [[QUEN_GIONG]] chỉ có hiệu lực trong chừng này giây sau [[HOI_QUEN_GIONG]]
 _PLACEHOLDERS = {"tên", "tên riêng", "tên người dùng", "cách gọi", "người dùng", "bạn", "không rõ", "chưa rõ"}
 
 _last_reinforce: Dict[str, float] = {}
@@ -54,21 +59,24 @@ def enabled() -> bool:
     return bool(CFG["speaker_recognition"] and CFG["speaker_voice_enroll"])
 
 
-def ai_rule(spk: Any) -> str:
-    """Ghi chú cho AI về ghi nhớ giọng (gửi kèm mỗi lượt). Tắt tính năng / không tính được dấu giọng -> \"\""""
-    if not enabled() or spk is None:
+def ai_rule(track: Optional[speaker_track.Track]) -> str:
+    """Ghi chú cho AI về ghi nhớ giọng (gửi kèm mỗi lượt), theo người đang trò chuyện. Tắt tính năng -> \"\""""
+    if not enabled() or track is None:
         return ""
-    m = spk.match
-    if m.person_id:
-        status = (f"giọng đang nói bạn ĐÃ nhớ là {m.name}; nếu người này xưng một tên KHÁC thì đừng chèn thẻ "
+    if track.status == "known":
+        status = (f"giọng đang nói bạn ĐÃ nhớ là {track.name}; nếu người này xưng một tên KHÁC thì đừng chèn thẻ "
                   f"mà hỏi lại cho rõ")
+    elif track.status in ("ask", "asked"):
+        status = f"giọng đang nói gần giống {track.name}, đang chờ người dùng xác nhận"
     else:
         status = "giọng đang nói bạn CHƯA nhớ"
     return (f"[Ghi chú hệ thống về ghi nhớ giọng, không đọc ra: {status}. Nếu người đang nói muốn bạn nhớ giọng hoặc "
             f"nhận ra họ lần sau (nói kiểu gì cũng được), hoặc giọng chưa nhớ mà họ tự giới thiệu tên của CHÍNH họ: "
             f"trả lời tự nhiên, xác nhận sẽ nhớ, rồi chèn ở CUỐI câu trả lời đúng một thẻ "
             f"[[{TAG_ENROLL}: <tên riêng> | <cách gọi, VD: anh Phan Anh>]]. Chưa biết tên thì hỏi tên, chưa chèn thẻ. "
-            f"Họ muốn bạn quên giọng của họ -> chèn [[{TAG_FORGET}]]. Không chèn thẻ cho người khác được nhắc tới; "
+            f"Họ muốn bạn QUÊN giọng của họ -> CHƯA quên ngay: hỏi lại cho chắc (VD \"Anh chắc muốn em quên giọng "
+            f"anh chứ?\") và chèn [[{TAG_ASK_FORGET}]]; chỉ khi lượt sau họ xác nhận mới chèn [[{TAG_FORGET}]] và báo "
+            f"đã quên. Không chèn thẻ cho người khác được nhắc tới; "
             f"câu GỌI tên ai đó (VD \"Huệ ơi\", \"anh Luật ơi\", \"Lan à\") là đang gọi người khác, KHÔNG phải tự giới "
             f"thiệu -> không chèn thẻ. Không đọc, không nhắc tới thẻ.]")
 
@@ -91,6 +99,7 @@ def _default_call(name: str, gender_label: Optional[str]) -> str:
 def _start_followup(session_state: Dict[str, Any], person: Dict[str, Any], vector: np.ndarray) -> None:
     session_state["voice_enroll"] = {"id": person["id"], "name": person["name"], "call": person["call"],
                                      "left": FOLLOWUP_SAMPLES, "until": time.time() + FOLLOWUP_SECONDS}
+    speaker_track.set_known(session_state, person)  # từ giờ người đang trò chuyện là người này
 
 
 def _enroll(name: str, call: str, spk: Any, gender_label: Optional[str],
@@ -134,25 +143,46 @@ def _enroll(name: str, call: str, spk: Any, gender_label: Optional[str],
     return True, f"Được rồi, mình đã nhớ giọng {c}. {c[0].upper() + c[1:]} nói thêm vài câu để mình nhận ra chắc hơn nhé."
 
 
+def _ask_forget(spk: Any, session_state: Dict[str, Any]) -> Tuple[bool, str]:
+    m = spk.match
+    if not m.person_id:
+        return False, "Mình không nhận ra giọng này là của ai đã nhớ, nên chưa xóa gì cả."
+    session_state["forget_pending"] = {"id": m.person_id, "until": time.time() + FORGET_CONFIRM_SECONDS}
+    return True, f"{m.call[0].upper() + m.call[1:]} chắc muốn mình quên giọng chứ? Nói \"đúng\" để mình xóa nhé."
+
+
 def _forget(spk: Any, session_state: Dict[str, Any]) -> Tuple[bool, str]:
     m = spk.match
     if not m.person_id:
         return False, "Mình không nhận ra giọng này là của ai đã nhớ, nên chưa xóa gì cả."
+    pending = session_state.get("forget_pending") or {}
+    if pending.get("id") != m.person_id or time.time() > pending.get("until", 0):
+        # AI xóa luôn mà chưa hỏi lại -> không xóa, chuyển thành bước hỏi xác nhận
+        _ask_forget(spk, session_state)
+        return False, f"{m.call} muốn mình quên giọng thật không? Nói \"đúng\" để mình xóa nhé."
+    session_state.pop("forget_pending", None)
     voice_db.delete_person(m.person_id)
     session_state.pop("voice_enroll", None)
+    speaker_track.forget(session_state)
     return True, f"Mình đã quên giọng của {m.call} rồi."
 
 
 def apply_tags(tags: List[ReplyTag], spk: Any, gender_label: Optional[str], session_state: Dict[str, Any],
                ai_said: bool) -> Optional[str]:
     """Thực hiện thẻ AI chèn. Trả về câu cần đọc thêm: khi không làm được, hoặc AI chưa nói gì; còn lại None"""
-    tag = next((t for t in tags if t.kind in (TAG_ENROLL, TAG_FORGET)), None)
+    confirm = next((t for t in tags if t.kind == speaker_track.TAG_CONFIRM), None)
+    if confirm is not None:
+        speaker_track.confirm(session_state, confirm.args[0] if confirm.args else "")
+    tag = next((t for t in tags if t.kind in (TAG_ENROLL, TAG_FORGET, TAG_ASK_FORGET)), None)
     if tag is None:
         return None
+    spk = speaker_track.effective_spk(session_state, spk)  # đang trò chuyện với người đã xác nhận -> dùng người đó
     if not enabled():
         ok, msg = False, "Tính năng nhận ra giọng nói đang tắt, bật lại trong phần cài đặt trên Dashboard nhé."
     elif spk is None or spk.vector is None:
         ok, msg = False, "Mình chưa nghe đủ để nhớ giọng, bạn nói lại câu dài hơn một chút nhé."
+    elif tag.kind == TAG_ASK_FORGET:
+        ok, msg = _ask_forget(spk, session_state)
     elif tag.kind == TAG_FORGET:
         ok, msg = _forget(spk, session_state)
     else:

@@ -83,7 +83,7 @@ TTS_RATE = os.environ.get("TTS_RATE", "+0%").strip()
 # ElevenLabs (TTS_ENGINE=elevenlabs). Khóa API: ELEVENLABS_API_KEY (đọc trực tiếp trong elevenlabs_engine).
 # Voice ID: trang Voices trên elevenlabs.io -> chọn giọng -> "Copy voice ID". Mặc định: giọng premade "Sarah".
 ELEVENLABS_VOICE_ID = (os.environ.get("ELEVENLABS_VOICE_ID", "").strip() or "EXAVITQu4vr4xnSDxMaL")
-ELEVENLABS_MODEL = os.environ.get("ELEVENLABS_MODEL", "eleven_flash_v2_5").strip()
+ELEVENLABS_MODEL = os.environ.get("ELEVENLABS_MODEL", "eleven_v4_turbo").strip()
 
 # Âm lượng giọng đọc gửi xuống loa: chuẩn hóa từng mệnh đề lên ~95% thang đo rồi tăng thêm
 # TTS_BOOST_DB (giới hạn mềm tanh để không vỡ tiếng). 0 = chỉ chuẩn hóa; 6-9 = to hơn rõ; >12 dễ rè.

@@ -7,7 +7,7 @@ from fastapi.staticfiles import StaticFiles
 
 from autobot.ai import providers
 from autobot.ai.gemini_client import get_active_api_key, get_gemini_client
-from autobot.api import auth, dashboard, faces, settings, voices, ws_audio, ws_camera
+from autobot.api import auth, dashboard, faces, music, settings, voices, ws_audio, ws_camera
 from autobot.config.store import CFG, load_settings
 from autobot.core.logger import EndpointFilter, write_log
 from autobot.core.paths import LOG_FILE_PATH, SETTINGS_FILE, WEB_DIR
@@ -26,6 +26,7 @@ def create_app() -> FastAPI:
     app.include_router(ws_audio.router)
     app.include_router(faces.router)
     app.include_router(voices.router)
+    app.include_router(music.router)
     app.include_router(ws_camera.router)
     app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
     return app

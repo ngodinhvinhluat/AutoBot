@@ -8,6 +8,7 @@ Pipeline cuốn chiếu 3 tầng chạy song song cho 1 lượt trả lời:
 3. Gửi PCM xuống thiết bị THEO NHỊP PHÁT (chỉ đi trước loa `send_lead` giây) để bộ đệm ESP32 không tràn.
 """
 import asyncio
+import inspect
 import time
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Dict, List, Optional
@@ -31,6 +32,7 @@ from autobot.tts.playback import (
     update_stream_estimates,
     update_tts_estimates,
 )
+from autobot.tts.expressive import speech_text
 from autobot.tts.synthesizer import stream_clause_pcm
 
 GEMINI_TURN_TIMEOUT_SECONDS = 16.0
@@ -60,7 +62,7 @@ async def stream_ai_and_tts_clauses(
     send_lead: float = TTS_SEND_LEAD_DEFAULT,
     ai_hint: str = "",
     voice_note: str = "",
-    on_reply_tags: Optional[Callable[[List[ReplyTag], bool], Optional[str]]] = None,
+    on_reply_tags: Optional[Callable[[List[ReplyTag], bool], Any]] = None,  # trả về str | None, hoặc awaitable của nó
     on_live_tags: Optional[Callable[[List[ReplyTag]], Awaitable[None]]] = None,
 ) -> None:
     """
@@ -97,7 +99,7 @@ async def stream_ai_and_tts_clauses(
                 await audio_queue.put(None)
                 break
             seq += 1
-            if not tts_enabled:
+            if not tts_enabled or not speech_text(clause):  # mệnh đề chỉ có emoji mà giọng đọc không cười được
                 await audio_queue.put(ClauseAudio(seq, clause, chunks=None))
                 continue
             item = ClauseAudio(seq, clause)
@@ -259,6 +261,8 @@ async def stream_ai_and_tts_clauses(
         if tags and on_reply_tags is not None:
             try:
                 extra = on_reply_tags(tags, emitted_any)
+                if inspect.isawaitable(extra):  # VD chờ tìm bài nhạc (câu dẫn vẫn đang được đọc ở tầng 2, 3)
+                    extra = await extra
             except Exception as e:  # lỗi ghi file... không làm hỏng lượt nói
                 write_log("AI_TAG", f"Lỗi xử lý thẻ {[t.kind for t in tags]}: {type(e).__name__}: {e}")
                 extra = None

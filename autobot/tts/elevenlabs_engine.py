@@ -19,13 +19,16 @@ OUTPUT_FORMAT = "pcm_16000"  # = autobot.core.audio_format (16kHz, 16-bit, mono)
 _TIMEOUT = (5, 30)           # (kết nối, đọc) giây
 
 # Model hỗ trợ tiếng Việt. eleven_multilingual_v2 KHÔNG có tiếng Việt nên không đưa vào.
+# Đo từ VN (12/2026, stream, mẩu đầu): v4 Turbo ~0.62s, Flash ~0.63-0.76s, v3 ~1.1-1.25s, v4 ~1.25-1.33s.
+# Giá / 1.000 ký tự: v4 Turbo = Flash = $0.04; v4 = v3 = $0.08. Model có 😄 hiểu audio tags -> emoji thành tiếng cười.
 MODEL_OPTIONS: List[List[str]] = [
-    ["eleven_v4", "v4 — tự nhiên nhất"],
-    ["eleven_flash_v2_5", "Flash v2.5 — nhanh nhất, rẻ nhất"],
-    ["eleven_turbo_v2_5", "Turbo v2.5 — cân bằng"],
-    ["eleven_v3", "v3 — biểu cảm, chậm"],
+    ["eleven_v4_turbo", "v4 Turbo — nhanh, biết cười 😄 (khuyên dùng)"],
+    ["eleven_v4", "v4 — tự nhiên nhất, chậm hơn, giá x2 😄"],
+    ["eleven_flash_v2_5", "Flash v2.5 — nhanh, không cười được"],
+    ["eleven_turbo_v2_5", "Turbo v2.5 — cũ, không cười được"],
+    ["eleven_v3", "v3 — biểu cảm, chậm, giá x2 😄"],
 ]
-_LANGUAGE_CODE_MODELS = ("eleven_v4", "eleven_flash_v2_5", "eleven_turbo_v2_5", "eleven_v3")
+_LANGUAGE_CODE_MODELS = ("eleven_v4_turbo", "eleven_v4", "eleven_flash_v2_5", "eleven_turbo_v2_5", "eleven_v3")
 
 # Giọng premade "Sarah" (đa ngôn ngữ) khi chưa chọn giọng nào trong tài khoản
 DEFAULT_VOICE_ID = "EXAVITQu4vr4xnSDxMaL"

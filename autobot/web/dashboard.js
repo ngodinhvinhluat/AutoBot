@@ -568,7 +568,70 @@ async function refresh() {
   } catch (err) {}
 }
 
+// ---------- Thư viện nhạc ----------
+let TRACKS = [];
+const SOURCE_LABEL = { upload: 'Tải lên', commons: 'Wikimedia Commons' };
+
+function fmtSec(s) { s = Math.round(s || 0); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; }
+
+function renderTracks() {
+  const box = document.getElementById('tracks');
+  if (!TRACKS.length) { box.innerHTML = '<span class="muted small">Chưa có bài nào. Tải file lên, bấm 🔎 Tự tìm & tải, hoặc hỏi bot mở một bài.</span>'; return; }
+  box.innerHTML = `<div class="small muted" style="margin-bottom:6px">${TRACKS.length} bài</div>` + TRACKS.map(t => {
+    const src = SOURCE_LABEL[t.source] || t.source;
+    const srcHtml = t.page ? `<a href="${esc(t.page)}" target="_blank" rel="noopener">${esc(src)}</a>` : esc(src);
+    const alias = (t.aliases || []).length ? ` · gọi là: ${t.aliases.map(esc).join(', ')}` : '';
+    return `<div class="person">
+      <b>${esc(t.title)}</b> <span class="badge">${fmtSec(t.seconds)}</span>
+      <span class="small muted">${srcHtml}${t.credit ? ' · ' + esc(t.credit) : ''}${alias}</span>
+      <span class="grow"></span>
+      <button class="secondary" title="Phát ra loa thiết bị đang rảnh" onclick="musicPost('api/music/${esc(t.id)}/play')">🔈 Phát ra loa</button>
+      <button class="secondary" title="Xóa khỏi thư viện" onclick="if (confirm('Xóa bài này khỏi thư viện?')) musicPost('api/music/${esc(t.id)}/delete')">🗑️</button>
+    </div>`;
+  }).join('');
+}
+
+async function loadTracks() {
+  const res = await fetch('api/music');
+  TRACKS = (await res.json()).tracks || [];
+  renderTracks();
+}
+
+async function musicPost(url, body, raw) {
+  try {
+    const opts = raw ? { method: 'POST', body: raw } : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) };
+    const res = await fetch(url, opts);
+    const data = await res.json();
+    toast(data.message || (data.ok ? 'Xong' : 'Lỗi'), !data.ok);
+    if (data.tracks) { TRACKS = data.tracks; renderTracks(); }
+    return data;
+  } catch (e) { toast('Lỗi kết nối server: ' + e, true); return {}; }
+}
+
+async function fetchMusic() {
+  const q = document.getElementById('musicTitle').value.trim();
+  if (!q) { toast('Nhập tên bài cần tìm trước', true); document.getElementById('musicTitle').focus(); return; }
+  const btn = document.getElementById('musicFetch');
+  btn.disabled = true; btn.textContent = '⏳ Đang tìm...';
+  await musicPost('api/music/fetch', { query: q });
+  btn.disabled = false; btn.textContent = '🔎 Tự tìm & tải';
+}
+
+document.getElementById('musicFile').addEventListener('change', async e => {
+  const f = e.target.files[0];
+  e.target.value = '';
+  if (!f) return;
+  const titleEl = document.getElementById('musicTitle');
+  const title = titleEl.value.trim() || f.name.replace(/\.[^.]+$/, '');
+  const artist = document.getElementById('musicArtist').value.trim();
+  toast(`Đang tải lên "${title}"...`);
+  const data = await musicPost(`api/music/upload?title=${encodeURIComponent(title)}&artist=${encodeURIComponent(artist)}`, null, f);
+  if (data.ok) { titleEl.value = ''; document.getElementById('musicArtist').value = ''; }
+});
+
 loadSettings().catch(e => toast('Không tải được cài đặt: ' + e, true));
 loadPeople().catch(e => toast('Không tải được danh sách khuôn mặt: ' + e, true));
+loadTracks().catch(e => toast('Không tải được thư viện nhạc: ' + e, true));
+setInterval(() => loadTracks().catch(() => {}), 15000);  // bài bot tự tải trong lúc trò chuyện
 refresh();
 setInterval(refresh, 700);

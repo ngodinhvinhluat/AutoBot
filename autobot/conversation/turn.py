@@ -1,7 +1,7 @@
 """Xử lý trọn 1 lượt nói: lưu WAV chẩn đoán -> DSP + STT (song song: đoán giới tính) -> (làm mới ngữ cảnh nếu cần) -> pipeline AI + TTS.
 
-Xưng hô (ưu tiên lần lượt): camera nhận ra người quen (autobot/vision) -> giọng khớp người đã đăng ký (audio/speaker)
--> đoán anh/chị theo giọng (audio/gender)."""
+Xưng hô (ưu tiên lần lượt): camera nhận ra người quen (autobot/vision) -> người đang trò chuyện (conversation/speaker_track:
+nhận ra giọng / tiếp nối mạch trò chuyện / gần giống thì hỏi lại) -> đoán anh/chị theo giọng (audio/gender, mặc định tắt)."""
 import asyncio
 import time
 from dataclasses import dataclass
@@ -13,12 +13,15 @@ from autobot.audio.diagnostics import save_turn_wav
 from autobot.audio import speaker
 from autobot.audio.gender import GenderGuess, ai_hint, detect_gender_async
 from autobot.audio.vad import CapturedSpeech
-from autobot.conversation import voice_enroll, volume
+from autobot.config.store import CFG
+from autobot.conversation import music, singing, speaker_track, voice_enroll, volume
+from autobot.music import library
 from autobot.conversation.pipeline import stream_ai_and_tts_clauses
 from autobot.conversation.sessions import reset_session_if_stale
 from autobot.core.audio_format import BYTES_PER_SECOND
 from autobot.core.logger import write_log
 from autobot.stt.recognizer import transcribe
+from autobot.tts import expressive
 from autobot.tts.playback import PacedPcmSender, boost_tts_pcm
 from autobot.tts.synthesizer import synth_clause_pcm
 from autobot.vision import presence
@@ -79,6 +82,8 @@ async def process_turn(ctx: TurnContext, speech: CapturedSpeech) -> None:
     await ws.send_text(f"USER:{user_text}")
 
     reset_session_if_stale(ctx.session_state)
+    # Người đang trò chuyện: phát hiện đổi người, tiếp nối mạch trò chuyện, gần giống thì hỏi lại
+    track = speaker_track.observe(ctx.session_state, spk) if CFG["speaker_recognition"] else None
 
     # Vừa ghi nhớ giọng ở lượt trước -> gom thêm mẫu từ câu này nếu cùng giọng; người quen nói rõ -> tự củng cố
     added = voice_enroll.collect_followup(spk.vector if spk else None, ctx.session_state)
@@ -88,20 +93,59 @@ async def process_turn(ctx: TurnContext, speech: CapturedSpeech) -> None:
         write_log("VOICE", f"🗣️ Nhận ra rất chắc -> tự thêm 1 mẫu giọng cho {added}")
 
     # Ghi chú cho AI: xưng hô (camera -> giọng người quen -> giới tính) + quy tắc ghi nhớ giọng + âm lượng loa
+    # + được chèn emoji cười khi giọng đọc ElevenLabs hiểu audio tags
     # (AI tự hiểu ý người dùng rồi chèn thẻ lệnh, không bắt lệnh bằng luật cứng)
-    hint = "\n".join(h for h in (presence.ai_hint(seen) or speaker.ai_hint(spk) or ai_hint(guess),
-                                 voice_enroll.ai_rule(spk), volume.ai_rule(volume.current_volume(ctx.device))) if h)
+    # + giờ hiện tại (AI không tự biết giờ)
+    voice_hint = speaker_track.ai_hint(track) if track is not None else speaker.ai_hint(spk)
+    if track is not None and track.status == "unknown" and guess is not None:
+        voice_hint = ai_hint(guess)  # chưa nhận ra ai mà có đoán giới tính (nếu bật) -> xưng anh/chị theo giọng
+    hint = "\n".join(h for h in (speaker_track.time_hint(), presence.ai_hint(seen) or voice_hint or ai_hint(guess),
+                                 voice_enroll.ai_rule(track), volume.ai_rule(volume.current_volume(ctx.device)),
+                                 music.ai_rule(ctx.tts_enabled), singing.ai_rule(ctx.tts_enabled),
+                                 expressive.ai_rule()) if h)
     gender_label = guess.label if guess else None
     volume_changed = False
+    song_task: "Optional[asyncio.Task[singing.Song]]" = None
+    music_query = ""
+    music_task: "Optional[asyncio.Task]" = None
+    found_track: Optional[library.Track] = None
 
     async def on_live_tags(tags) -> None:
-        nonlocal volume_changed
+        nonlocal volume_changed, song_task, music_query, music_task
         volume_changed |= await _apply_volume_tags(ctx, tags, user_text)
+        if not ctx.tts_enabled:
+            return
+        # Thẻ mở nhạc / sáng tác: tìm-tải / tạo bài NGAY (song song với lúc bot đọc câu dẫn), phát sau câu trả lời
+        if music_task is None and song_task is None and music.enabled():
+            q = music.query_from_tags(tags)
+            if q:
+                music_query = q
+                write_log("MUSIC", f"🔎 AI muốn mở bài \"{q}\" (câu: \"{user_text}\")")
+                music_task = asyncio.create_task(asyncio.to_thread(library.find_or_fetch, q))
+        if song_task is None and music_task is None and singing.enabled():
+            req = singing.request_from_tags(tags)
+            if req is not None:
+                song_task = asyncio.create_task(singing.compose(req))
 
-    def on_reply_tags(tags, ai_said: bool):
+    async def on_reply_tags(tags, ai_said: bool):
+        nonlocal found_track
         extra = voice_enroll.apply_tags(tags, spk, gender_label, ctx.session_state, ai_said)
-        if extra is None and volume_changed and not ai_said:  # AI chỉ trả về thẻ, không nói gì
-            return "Dạ, đã chỉnh âm lượng xong."
+        if music_task is not None:
+            # Chờ kết quả tìm bài (câu dẫn vẫn đang được đọc); không thấy -> câu báo vào ngữ cảnh để AI hiểu lượt sau
+            try:
+                found_track, reason = await asyncio.wait_for(music_task, timeout=MUSIC_WAIT_SECONDS)
+            except Exception as e:
+                found_track, reason = None, f"{type(e).__name__}: {e}"
+            if found_track is None:
+                write_log("MUSIC", f"❌ Không mở được \"{music_query}\": {reason}")
+                return music.not_found_reply(music_query, singing.enabled(), reason)
+        if extra is None and not ai_said:  # AI chỉ trả về thẻ, không nói gì
+            if found_track is not None:
+                return f"Mình mở bài {music_query} nhé!"
+            if song_task is not None:
+                return "Nghe mình hát nhé!"
+            if volume_changed:
+                return "Dạ, đã chỉnh âm lượng xong."
         return extra
 
     # Chạy luồng cuốn chiếu: Gemini Stream tới đâu -> cắt Chunk mệnh đề -> TTS & gửi PCM về loa tới đó
@@ -119,7 +163,63 @@ async def process_turn(ctx: TurnContext, speech: CapturedSpeech) -> None:
         on_reply_tags=on_reply_tags,
         on_live_tags=on_live_tags,
     )
+    if found_track is not None:
+        await _play_track(ctx, found_track)
+    elif song_task is not None:
+        await _play_song(ctx, song_task)
     await ws.send_text("END_OF_TTS")
+
+
+SONG_WAIT_SECONDS = 180  # chờ Eleven Music tạo bài tối đa
+MUSIC_WAIT_SECONDS = 45  # chờ tìm + tải bài nhạc tối đa
+
+
+async def _send_music(ctx: TurnContext, pcm: bytes, caption: str) -> None:
+    ws = ctx.websocket
+    await ws.send_text(f"AI:{caption}")
+    if ctx.output_format == "pcm":
+        await PacedPcmSender(ws, ctx.send_lead).send(pcm)
+    else:
+        await ws.send_bytes(pcm)
+
+
+async def _play_track(ctx: TurnContext, track: "library.Track") -> None:
+    try:
+        pcm = await asyncio.to_thread(library.load_pcm, track)
+    except OSError as e:
+        write_log("MUSIC", f"❌ Không đọc được file bài \"{track.title}\": {e}")
+        await _speak_short(ctx, "Xin lỗi, file bài hát bị lỗi, bạn thử bài khác nhé.")
+        return
+    write_log("MUSIC", f"🎵 Phát \"{track.title}\" ({track.source}{', ' + track.credit() if track.credit() else ''}, "
+                       f"{len(pcm) / BYTES_PER_SECOND:.0f}s)")
+    await _send_music(ctx, pcm, f"Đang phát: {track.title}")
+
+
+async def _play_song(ctx: TurnContext, task: "asyncio.Task[singing.Song]") -> None:
+    """Đọc xong câu dẫn -> chờ bài hát tạo xong -> phát ra loa. Không hát được thì đọc lời xin lỗi."""
+    ws = ctx.websocket
+    if not task.done():
+        await ws.send_text("AI:Đang chuẩn bị bài hát...")
+    t0 = time.perf_counter()
+    try:
+        song = await asyncio.wait_for(task, timeout=SONG_WAIT_SECONDS)
+    except asyncio.TimeoutError:
+        write_log("SING", f"❌ Tạo bài hát quá {SONG_WAIT_SECONDS}s -> bỏ")
+        await _speak_short(ctx, "Xin lỗi, bài hát tạo lâu quá, bạn thử lại sau nhé.")
+        return
+    except Exception as e:
+        write_log("SING", f"❌ Lỗi tạo bài hát: {type(e).__name__}: {e}")
+        await _speak_short(ctx, "Xin lỗi, mình chưa tạo được bài hát lúc này, bạn thử lại sau nhé.")
+        return
+    if song.error or not song.pcm:
+        await _speak_short(ctx, song.error or "Xin lỗi, mình chưa tạo được bài hát lúc này.")
+        return
+
+    dur = len(song.pcm) / BYTES_PER_SECOND
+    source = "bài đã lưu" if song.cached else f"tạo trong {song.seconds:.1f}s"
+    write_log("SING", f"🎵 Hát \"{song.request.title}\" ({source}, dài {dur:.1f}s, "
+                      f"loa chờ thêm {time.perf_counter() - t0:.1f}s sau câu dẫn)")
+    await _send_music(ctx, song.pcm, f"Đang hát: {song.request.title}")
 
 
 async def _await_gender(task: "asyncio.Task[Optional[GenderGuess]]") -> Optional[GenderGuess]:

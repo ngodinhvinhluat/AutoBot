@@ -14,7 +14,7 @@ from autobot.conversation.sessions import request_context_reset
 from autobot.core.env import load_env
 from autobot.core import secrets
 from autobot.core.paths import SETTINGS_FILE
-from autobot.devices.test_playback import play_test_tts
+from autobot.devices.test_playback import MAX_AUDIO_SECONDS, play_audio_file, play_test_tts
 from autobot.tts import elevenlabs_engine, vieneu_engine
 
 router = APIRouter(prefix="/api")
@@ -73,6 +73,19 @@ async def post_settings(request: Request):
             and CFG["tts_output"] and CFG["tts_engine"] == "vieneu":
         vieneu_engine.preload_in_background()
     return JSONResponse({"applied": applied, "errors": errors, "values": CFG}, status_code=400 if errors else 200)
+
+
+@router.post("/play_audio")
+async def play_audio(request: Request, caption: str = ""):
+    """
+    Phát 1 file âm thanh ra loa thiết bị đang rảnh. Thân request = nội dung file:
+    WAV 16-bit (mọi tần số, mono/stereo) hoặc PCM thô 16kHz mono. ?caption=... hiện trên màn hình thiết bị.
+    """
+    data = await request.body()
+    if len(data) > MAX_AUDIO_SECONDS * 48000 * 2 * 2 + 1024:  # WAV stereo 48kHz dài tối đa
+        return JSONResponse({"ok": False, "message": "File quá lớn"}, status_code=413)
+    status, payload = await play_audio_file(data, caption)
+    return JSONResponse(payload, status_code=status)
 
 
 @router.post("/action/{name}")

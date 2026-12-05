@@ -145,7 +145,10 @@ def _embed_and_match(raw_pcm: bytes) -> Optional[SpeakerResult]:
     e = sess.run(None, {"wav": seg[None, :], "lens": np.ones(1, np.float32)})[0].reshape(-1)
     ms = (time.perf_counter() - t0) * 1000
     v = (e / (np.linalg.norm(e) + 1e-9)).astype(np.float32)
-    m = voice_db.match(v, float(CFG["speaker_match_threshold"]), float(CFG["speaker_margin"]))
+    margin = float(CFG["speaker_margin"])
+    if len(x) < float(CFG["speaker_short_seconds"]) * SAMPLE_RATE:  # câu ngắn: dấu giọng kém chắc -> đòi cách biệt lớn hơn
+        margin = max(margin, float(CFG["speaker_short_margin"]))
+    m = voice_db.match(v, float(CFG["speaker_match_threshold"]), margin)
     return SpeakerResult(v, m, len(seg) / SAMPLE_RATE, ms)
 
 
