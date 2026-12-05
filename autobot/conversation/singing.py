@@ -78,11 +78,11 @@ def ai_rule(tts_enabled: bool) -> str:
         return ""
     seconds = int(CFG["song_seconds"])
     n_lines = max(4, min(MAX_LYRIC_LINES, round(seconds / 4)))
-    return (f"[Ghi chú hệ thống về sáng tác, không đọc ra: CHỈ khi người dùng đồng ý hoặc chủ động nhờ sáng tác bài "
-            f"riêng (có tên người, chủ đề riêng) thì tự viết lời, chèn ở ĐẦU câu trả lời [[{TAG_SING}: <tên bài> | "
-            f"<phong cách tiếng Anh: thể loại, nhạc cụ, giọng; không ghi tên bài/ca sĩ> | <lời ~{n_lines} dòng, ngăn "
-            f"bằng /> | <ghi co_nhac_nen nếu người dùng muốn nhạc nền, không thì bỏ trống>]] rồi nói 1 câu ngắn dẫn "
-            f"vào bài (bài dài ~{seconds}s).]")
+    return (f"[Công cụ hệ thống, không đọc ra - BOT TỰ HÁT theo lời bạn đưa (giọng hát tạo mới, mặc định không nhạc "
+            f"nền, ~{seconds}s, tạo mất ~15s, tốn token viết lời + credit; sáng tác lời mới cần người dùng đồng ý): "
+            f"chèn ở ĐẦU câu trả lời [[{TAG_SING}: <tên bài> | <phong cách tiếng Anh: thể loại, nhạc cụ, giọng; không "
+            f"ghi tên bài/ca sĩ> | <lời ~{n_lines} dòng, ngăn bằng /> | <co_nhac_nen hoặc bỏ trống>]] rồi nói 1 câu "
+            f"ngắn dẫn vào bài.]")
 
 
 def request_from_tags(tags: List[ReplyTag]) -> Optional[SongRequest]:

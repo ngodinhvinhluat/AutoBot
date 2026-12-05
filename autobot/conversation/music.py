@@ -27,11 +27,10 @@ def ai_rule(tts_enabled: bool) -> str:
         have = library.vocal_titles()
     except Exception:
         have = []
-    pick = (f"chọn 1 bài hợp ý trong thư viện: {', '.join(have)}" if have else "tự chọn 1 bài nổi tiếng hợp ý")
-    return ("[Ghi chú hệ thống về nhạc, không đọc ra: người dùng muốn nghe một bài hát / bản nhạc (kể cả \"hát đi\", "
-            f"\"mở nhạc Giáng sinh\") thì chèn ở ĐẦU câu trả lời [[{TAG_PLAY}: <tên gốc phổ biến của bài>]] rồi chỉ nói "
-            f"1 câu thật ngắn (VD: \"Để mình mở bài Jingle Bells nhé!\"). Không chỉ định bài thì {pick}. Server tự tìm "
-            "bài, không thấy sẽ tự báo. Chỉ hỏi về bài hát thì trả lời bình thường, không chèn thẻ.]")
+    lib = f" Thư viện đang có (bài có lời): {', '.join(have)}." if have else ""
+    return ("[Công cụ hệ thống, không đọc ra - PHÁT BẢN THU có sẵn ra loa (ca sĩ thật / bản thu, phát ngay, không tốn "
+            f"thêm gì): chèn ở ĐẦU câu trả lời [[{TAG_PLAY}: <tên gốc phổ biến của bài>]] rồi nói 1 câu ngắn. Server tự "
+            f"tìm trong thư viện rồi trên mạng, không thấy sẽ tự báo.{lib}]")
 
 
 def query_from_tags(tags: List[ReplyTag]) -> Optional[str]:
