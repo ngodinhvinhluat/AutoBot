@@ -32,6 +32,7 @@ from autobot.tts.playback import (
     update_stream_estimates,
     update_tts_estimates,
 )
+from autobot.tts.elevenlabs_ws import DialogueSession
 from autobot.tts.expressive import speech_text
 from autobot.tts.synthesizer import stream_clause_pcm
 
@@ -59,11 +60,31 @@ async def stream_ai_and_tts_clauses(
     output_format: str,
     turn_start_time: float,
     tts_enabled: bool = True,
+    **kwargs: Any,
+) -> None:
+    """Mở sẵn WebSocket ElevenLabs ngay đầu lượt (song song lúc AI đang nghĩ), chạy lượt, luôn đóng kết nối khi xong."""
+    tts_ws = DialogueSession.start_if_usable() if tts_enabled else None
+    try:
+        await _stream_turn(websocket, user_text, session_state, output_format, turn_start_time, tts_enabled,
+                           tts_ws=tts_ws, **kwargs)
+    finally:
+        if tts_ws is not None:
+            await tts_ws.close()
+
+
+async def _stream_turn(
+    websocket: WebSocket,
+    user_text: str,
+    session_state: Dict[str, Any],
+    output_format: str,
+    turn_start_time: float,
+    tts_enabled: bool = True,
     send_lead: float = TTS_SEND_LEAD_DEFAULT,
     ai_hint: str = "",
     voice_note: str = "",
     on_reply_tags: Optional[Callable[[List[ReplyTag], bool], Any]] = None,  # trả về str | None, hoặc awaitable của nó
     on_live_tags: Optional[Callable[[List[ReplyTag]], Awaitable[None]]] = None,
+    tts_ws: Optional[DialogueSession] = None,
 ) -> None:
     """
     ai_hint: ghi chú (xưng hô theo giọng, quy tắc ghi nhớ giọng) chỉ gửi kèm câu nói cho AI ở lượt này;
@@ -106,7 +127,7 @@ async def stream_ai_and_tts_clauses(
             t_c0 = time.perf_counter()
             got_any = False
             try:
-                async for pcm, engine_name, streamed in stream_clause_pcm(clause):
+                async for pcm, engine_name, streamed in stream_clause_pcm(clause, tts_ws):
                     if not got_any:
                         got_any = True
                         item.engine, item.streamed = engine_name, streamed

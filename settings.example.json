@@ -16,7 +16,7 @@
   "vad_adaptive": true,
   "vad_start_factor": 2.5,
   "vad_continue_factor": 1.6,
-  "vad_silence_seconds": 1.1,
+  "vad_silence_seconds": 0.9,
   "vad_max_speech_seconds": 12,
   "vad_min_speech_seconds": 0.4,
   "vad_start_rms": 350,
@@ -26,5 +26,5 @@
   "stt_bandpass": false,
   "debug_save_wav": true,
   "debug_log_rx_rate": true,
-  "_version": 2
+  "_version": 3
 }

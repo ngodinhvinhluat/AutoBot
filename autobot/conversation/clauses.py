@@ -52,3 +52,32 @@ def extract_ready_clause(buffer: str, first: bool = False, max_chars: int = 0) -
     if strong_end is not None:
         return buffer[:strong_end].strip(), buffer[strong_end:]
     return None, buffer
+
+
+class ClauseChunker:
+    """Gom chữ AI stream tới từng mẩu, nhả ra mệnh đề đọc được ngay (dùng chung cho Gemini / DxAI)."""
+
+    def __init__(self) -> None:
+        self.buffer = ""
+        self.count = 0
+        self.spoken_chars = 0
+
+    def feed(self, piece: str) -> List[str]:
+        self.buffer += piece
+        out: List[str] = []
+        while True:
+            # Mệnh đề sau dài tối đa ~bằng tổng phần đã nói (tối thiểu 40 ký tự): TTS tổng hợp nhanh hơn
+            # thời gian thực một chút, nên mệnh đề kế tiếp kịp xong trước khi loa phát hết.
+            started = self.count > 0
+            clause, self.buffer = extract_ready_clause(
+                self.buffer, first=not started, max_chars=max(40, self.spoken_chars) if started else 0,
+            )
+            if not clause:
+                return out
+            self.count += 1
+            self.spoken_chars += len(clause)
+            out.append(clause)
+
+    def flush(self) -> Optional[str]:
+        rest, self.buffer = self.buffer.strip(), ""
+        return rest or None

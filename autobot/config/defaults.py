@@ -39,8 +39,9 @@ AI_PROVIDER = _default_ai_provider()
 VAD_START_RMS = 350              # Ngưỡng năng lượng RMS giọng nói để bắt đầu thu
 VAD_START_PEAK = 1800            # Ngưỡng biên độ đỉnh giọng nói sau lọc để bắt đầu thu
 VAD_CONTINUE_RMS = 200           # Ngưỡng duy trì câu nói khi người dùng hạ giọng giữa các chữ
-VAD_SILENCE_SECONDS = 1.1        # Thời gian im lặng (giây) để chốt câu. 0.75s cắt cụt khi người nói ngập ngừng giữa câu
-VAD_SILENCE_SECONDS_V1 = 0.75    # Giá trị cũ, dùng để tự nâng cấp settings.json cũ
+VAD_SILENCE_SECONDS = 0.9        # Thời gian im lặng (giây) để chốt câu. 0.75s cắt cụt khi người nói ngập ngừng giữa câu, 1.1s phản hồi chậm
+VAD_SILENCE_SECONDS_V1 = 0.75    # Giá trị cũ (settings v1), dùng để tự nâng cấp settings.json cũ
+VAD_SILENCE_SECONDS_V2 = 1.1     # Giá trị cũ (settings v2)
 VAD_MIN_SPEECH_SECONDS = 0.40    # Thời lượng nói thực tế tối thiểu để gửi đi nhận diện
 
 # VAD tự thích nghi theo nền ồn của phòng: ngưỡng cố định ở trên chỉ là MỨC SÀN.

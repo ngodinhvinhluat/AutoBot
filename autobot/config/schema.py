@@ -78,6 +78,12 @@ SETTINGS_SCHEMA: List[Dict[str, Any]] = [
              "thành tiếng cười / thở dài thật ([laughs], [sighs]) và AI được phép chèn emoji; model khác thì bỏ emoji khi đọc. "
              "Muốn cười rõ hơn: hạ Độ ổn định xuống ~0.3."},
     {"group": G_TTS, "section": S_EL, "show_if": {"tts_engine": ["elevenlabs"]},
+     "key": "elevenlabs_websocket", "type": "bool", "default": True,
+     "label": "Kết nối WebSocket (nhanh hơn)",
+     "help": "Mở sẵn 1 kết nối mỗi lượt trong lúc AI đang nghĩ. Mẩu đầu: v4 ~1.3s -> ~0.8s, v4 Turbo ~0.9s -> ~0.15s. "
+             "Chỉ áp dụng cho model v3 / v4 / v4 Turbo, khi Tốc độ đọc = 1.0 và Style = 0 (WebSocket không có 2 cài đặt này, "
+             "cũng không có Speaker boost); còn lại hoặc khi lỗi thì tự dùng REST như cũ."},
+    {"group": G_TTS, "section": S_EL, "show_if": {"tts_engine": ["elevenlabs"]},
      "key": "elevenlabs_speed", "type": "range", "default": 1.0, "min": 0.7, "max": 1.2, "step": 0.05, "unit": "×",
      "label": "Tốc độ đọc"},
     {"group": G_TTS, "section": S_EL, "show_if": {"tts_engine": ["elevenlabs"]},

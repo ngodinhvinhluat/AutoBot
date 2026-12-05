@@ -7,13 +7,13 @@ import os
 import shutil
 from typing import Any, Dict, List, Tuple
 
-from autobot.config.defaults import VAD_SILENCE_SECONDS_V1
+from autobot.config.defaults import VAD_SILENCE_SECONDS_V1, VAD_SILENCE_SECONDS_V2
 from autobot.config.prompts import SYSTEM_INSTRUCTION_V1
 from autobot.config.schema import SETTINGS_INDEX, SETTINGS_SCHEMA
 from autobot.core.logger import write_log
 from autobot.core.paths import SETTINGS_EXAMPLE_FILE, SETTINGS_FILE
 
-SETTINGS_VERSION = 2
+SETTINGS_VERSION = 3
 
 # Field "secret" (khóa API) không nằm trong CFG / settings.json: đọc ghi qua autobot.core.secrets
 CFG: Dict[str, Any] = {s["key"]: s["default"] for s in SETTINGS_SCHEMA if s["type"] != "secret"}
@@ -70,6 +70,11 @@ def load_settings() -> None:
                 saved.pop("system_instruction")
                 migrated.append("system_instruction")
             if saved.get("vad_silence_seconds") == VAD_SILENCE_SECONDS_V1:
+                saved.pop("vad_silence_seconds")
+                migrated.append("vad_silence_seconds")
+        if int(saved.get("_version", 1)) < 3:
+            # v2 -> v3: chốt câu 1.1s -> 0.9s (phản hồi nhanh hơn ~0.2s)
+            if saved.get("vad_silence_seconds") == VAD_SILENCE_SECONDS_V2 and "vad_silence_seconds" not in migrated:
                 saved.pop("vad_silence_seconds")
                 migrated.append("vad_silence_seconds")
         for k, v in saved.items():

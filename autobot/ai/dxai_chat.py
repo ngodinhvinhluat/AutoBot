@@ -1,23 +1,30 @@
-"""1 lượt hội thoại với agent trên DxAI (POST /api/v1/aiPlayground/chat), cắt câu trả lời thành mệnh đề để TTS đọc ngay.
+"""1 lượt hội thoại với agent trên DxAI, stream câu trả lời và cắt thành mệnh đề để TTS đọc ngay.
+
+- POST /api/v1/aiPlayground/chat/stream (SSE): `ai.node` -> nhiều `ai.token {delta}` -> `done {content}`.
+  AI viết tới đâu, mệnh đề đọc được tới đó -> loa cất tiếng trước khi AI viết xong cả câu trả lời.
+- Server chưa có /chat/stream (404/405) -> quay về POST /api/v1/aiPlayground/chat (chờ trả nguyên câu).
 
 Cấu hình trên Dashboard (nhóm Trí tuệ nhân tạo > DxAI): khóa API, địa chỉ máy chủ, tenant, mã agent.
 Giá trị mặc định lấy từ .env: DXAI_API_KEY, DXAI_BASE_URL, DXAI_TENANT, DXAI_AGENT_CODE.
 Khóa API chỉ cần scope `ai.run`; khóa đã gắn với workspace nên không cần header X-Workspace-Id.
 """
 import asyncio
+import json
+import threading
 import time
 import uuid
-from typing import Any, Awaitable, Callable, Dict, List
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
 import requests
 
 from autobot.ai.reply_tags import ReplyTagFilter
 from autobot.config.store import CFG
-from autobot.conversation.clauses import split_into_speakable_clauses
+from autobot.conversation.clauses import ClauseChunker, split_into_speakable_clauses
 from autobot.core.env import load_env
 from autobot.core.secrets import get_secret
 
 REQUEST_TIMEOUT_SECONDS = 30
+STREAM_TIMEOUT = (5, 20)  # (kết nối, chờ giữa 2 mẩu) giây
 
 
 def get_dxai_api_key() -> str:
@@ -34,8 +41,13 @@ def _settings() -> Dict[str, str]:
     }
 
 
+class _StreamUnsupported(Exception):
+    """Máy chủ DxAI chưa có endpoint stream"""
+
+
 class DxAIChatTurn:
-    """Ngữ cảnh nằm trong session_state["dxai_messages"] (gắn theo thiết bị), cùng giao diện với GeminiChatTurn."""
+    """Ngữ cảnh nằm trong session_state["dxai_messages"] (gắn theo thiết bị), cùng giao diện với GeminiChatTurn.
+    stream_clauses() có thể bị hủy giữa chừng (timeout) -> phần đã nói vẫn giữ trong reply_texts để lưu ngữ cảnh."""
 
     def __init__(self, api_key: str, session_state: Dict[str, Any], user_text: str, hint: str = "") -> None:
         """hint: ghi chú hệ thống chỉ gửi kèm lượt này; ngữ cảnh lưu lại chỉ giữ câu nói gốc (prompt gọn, không lẫn người cũ)"""
@@ -49,27 +61,132 @@ class DxAIChatTurn:
         self.reply_texts: List[str] = []
         self.t0 = time.perf_counter()
         self.elapsed = 0.0
+        self.first_text: Optional[float] = None
+        self.chunks = 0
+        self.streamed = True
+        self._stop = threading.Event()
 
-    def _call(self) -> str:
-        resp = requests.post(
-            f"{self.cfg['base_url']}/api/v1/aiPlayground/chat",
+    def _request(self, path: str, **kw: Any) -> requests.Response:
+        return requests.post(
+            f"{self.cfg['base_url']}/api/v1/aiPlayground/{path}",
             headers={
                 "X-API-KEY": self.api_key,
                 "X-Tenant-Id": self.cfg["tenant"],
                 "Content-Type": "application/json; charset=utf-8",
+                **kw.pop("headers", {}),
             },
             json={
                 "sessionId": self.session_id,
                 "agentCode": self.cfg["agent"],
                 "messages": [*self.history, {"role": "user", "content": self.prompt_text}],
             },
-            timeout=REQUEST_TIMEOUT_SECONDS,
+            **kw,
         )
+
+    def _call(self) -> str:
+        resp = self._request("chat", timeout=REQUEST_TIMEOUT_SECONDS)
         resp.raise_for_status()
         data = resp.json()
         return (data.get("content") or data.get("message") or "").strip()
 
+    def _read_stream(self, push: Callable[[Tuple[str, Any]], None]) -> None:
+        """Chạy trong thread: đọc SSE, đẩy ("delta", chữ) / ("done", toàn văn) / ("error", lỗi) / ("end", None)."""
+        try:
+            with self._request("chat/stream", headers={"Accept": "text/event-stream"},
+                               timeout=STREAM_TIMEOUT, stream=True) as resp:
+                if resp.status_code in (404, 405):
+                    raise _StreamUnsupported()
+                resp.raise_for_status()
+                event, data_lines = "", []
+                for raw in resp.iter_lines(decode_unicode=False):
+                    if self._stop.is_set():
+                        return
+                    line = raw.decode("utf-8", "replace")
+                    if line.startswith("event:"):
+                        event = line[6:].strip()
+                    elif line.startswith("data:"):
+                        data_lines.append(line[5:].lstrip())
+                    elif not line and data_lines:
+                        self._dispatch(event, "\n".join(data_lines), push)
+                        event, data_lines = "", []
+                if data_lines:
+                    self._dispatch(event, "\n".join(data_lines), push)
+        except Exception as e:
+            push(("error", e))
+        finally:
+            push(("end", None))
+
+    @staticmethod
+    def _dispatch(event: str, data: str, push: Callable[[Tuple[str, Any]], None]) -> None:
+        try:
+            obj = json.loads(data)
+        except ValueError:
+            obj = {}
+        if not isinstance(obj, dict):
+            obj = {}
+        if event == "ai.token":
+            if obj.get("delta"):
+                push(("delta", obj["delta"]))
+        elif event == "done":
+            push(("done", obj.get("content") or obj.get("message") or ""))
+        elif "error" in event.lower() or obj.get("status") == "Failed" or obj.get("errorMessages"):
+            msg = obj.get("errorMessages") or obj.get("message") or obj.get("error") or data[:200]
+            raise RuntimeError(f"DxAI stream lỗi ({event or 'không rõ'}): {msg}")
+
+    async def _emit_text(self, chunker: ClauseChunker, piece: str, emit: Callable[[str], Awaitable[None]]) -> None:
+        piece = self.tag_filter.feed(piece)  # thẻ [[...]] không đọc ra loa
+        if not piece:
+            return
+        self.chunks += 1
+        if self.first_text is None:
+            self.first_text = time.perf_counter() - self.t0
+        for clause in chunker.feed(piece):
+            self.reply_texts.append(clause)
+            await emit(clause)
+
     async def stream_clauses(self, emit: Callable[[str], Awaitable[None]]) -> None:
+        loop = asyncio.get_running_loop()
+        queue: "asyncio.Queue[Tuple[str, Any]]" = asyncio.Queue()
+
+        def push(item: Tuple[str, Any]) -> None:
+            try:
+                loop.call_soon_threadsafe(queue.put_nowait, item)
+            except RuntimeError:  # event loop đã đóng (tắt server giữa lượt)
+                pass
+
+        threading.Thread(target=self._read_stream, args=(push,), daemon=True, name="dxai-stream").start()
+
+        chunker = ClauseChunker()
+        got_delta = False
+        try:
+            while True:
+                kind, value = await queue.get()
+                if kind == "delta":
+                    got_delta = True
+                    await self._emit_text(chunker, value, emit)
+                elif kind == "done":
+                    if not got_delta and value:  # agent không stream token (VD chỉ gọi tool) -> đọc toàn văn
+                        await self._emit_text(chunker, value, emit)
+                elif kind == "error":
+                    if isinstance(value, _StreamUnsupported) and not got_delta:
+                        await self._fallback_whole(emit)
+                        return
+                    raise value
+                elif kind == "end":
+                    break
+        finally:
+            self._stop.set()  # bị hủy (timeout) -> thread tự dừng đọc ở dòng kế tiếp
+            self.elapsed = time.perf_counter() - self.t0
+
+        chunker.feed(self.tag_filter.flush())
+        rest = chunker.flush()
+        if rest:
+            self.reply_texts.append(rest)
+            await emit(rest)
+
+    async def _fallback_whole(self, emit: Callable[[str], Awaitable[None]]) -> None:
+        """Máy chủ DxAI cũ chưa có /chat/stream: chờ trả nguyên câu rồi mới cắt mệnh đề"""
+        self.streamed = False
         raw = await asyncio.to_thread(self._call)
         text = (self.tag_filter.feed(raw) + self.tag_filter.flush()).strip()
         self.elapsed = time.perf_counter() - self.t0
@@ -78,8 +195,11 @@ class DxAIChatTurn:
             await emit(clause)
 
     def describe(self) -> str:
+        ft = self.first_text
+        mode = (f"stream, chữ đầu sau {ft:.2f}s, {self.chunks} mẩu, " if ft is not None else "stream, ") \
+            if self.streamed else "không stream, "
         return (
-            f"DxAI agent {self.cfg['agent']} @ {self.cfg['base_url']}: xong sau {self.elapsed:.2f}s | "
+            f"DxAI agent {self.cfg['agent']} @ {self.cfg['base_url']}: {mode}xong sau {self.elapsed:.2f}s | "
             f"Ngữ cảnh: {len(self.history) // 2} lượt trước"
         )
 

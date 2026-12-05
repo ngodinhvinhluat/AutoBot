@@ -5,7 +5,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional
 from autobot.ai.gemini_client import get_gemini_client
 from autobot.ai.reply_tags import ReplyTagFilter
 from autobot.config.store import CFG
-from autobot.conversation.clauses import extract_ready_clause
+from autobot.conversation.clauses import ClauseChunker
 
 
 class GeminiChatTurn:
@@ -40,7 +40,7 @@ class GeminiChatTurn:
         stream = await client.aio.models.generate_content_stream(
             model=CFG["gemini_model"], contents=[*self.history, self.prompt_content], config=config,
         )
-        buffer = ""
+        chunker = ClauseChunker()
         async for chunk in stream:
             piece = ""
             for cand in chunk.candidates or []:
@@ -53,23 +53,14 @@ class GeminiChatTurn:
             self.chunks += 1
             if self.first_text is None:
                 self.first_text = time.perf_counter() - self.t0
-            buffer += piece
-            while True:
-                # Mệnh đề sau dài tối đa ~bằng tổng phần đã nói (tối thiểu 40 ký tự): VieNeu tổng hợp nhanh hơn
-                # thời gian thực một chút (~0.7-0.8x), nên mệnh đề kế tiếp kịp xong trước khi loa phát hết.
-                emitted_any = bool(self.reply_texts)
-                spoken_chars = sum(len(t) for t in self.reply_texts)
-                clause, buffer = extract_ready_clause(
-                    buffer, first=not emitted_any, max_chars=max(40, spoken_chars) if emitted_any else 0,
-                )
-                if not clause:
-                    break
+            for clause in chunker.feed(piece):
                 self.reply_texts.append(clause)
                 await emit(clause)
-        buffer += self.tag_filter.flush()
-        if buffer.strip():
-            self.reply_texts.append(buffer.strip())
-            await emit(buffer.strip())
+        chunker.feed(self.tag_filter.flush())
+        rest = chunker.flush()
+        if rest:
+            self.reply_texts.append(rest)
+            await emit(rest)
 
     def describe(self) -> str:
         ft = self.first_text

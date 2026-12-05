@@ -1,11 +1,14 @@
 """Điểm vào chung để tổng hợp 1 mệnh đề thành PCM 16kHz theo bộ tổng hợp đang chọn trên Dashboard."""
 import asyncio
 import threading
-from typing import AsyncIterator, Callable, Iterator
+from contextlib import aclosing
+from typing import AsyncIterator, Callable, Iterator, Optional
 
 from autobot.config.store import CFG
+from autobot.core.logger import write_log
 from autobot.tts.edge_engine import mp3_to_pcm_bytes, text_to_speech_bytes
 from autobot.tts.elevenlabs_engine import elevenlabs_stream_pcm, elevenlabs_synth_pcm
+from autobot.tts.elevenlabs_ws import DialogueSession
 from autobot.tts.expressive import speech_text
 from autobot.tts.vieneu_engine import vieneu_stream_pcm, vieneu_synth_pcm
 
@@ -60,15 +63,27 @@ async def _iterate_in_thread(gen_fn: Callable[[str, threading.Event], Iterator[b
         stop.set()  # người nhận dừng giữa chừng (mất kết nối...) -> luồng tổng hợp dừng ở mẩu kế tiếp
 
 
-async def stream_clause_pcm(text: str) -> AsyncIterator[tuple[bytes, str, bool]]:
+async def stream_clause_pcm(text: str, ws_session: Optional[DialogueSession] = None) -> AsyncIterator[tuple[bytes, str, bool]]:
     """
     Tổng hợp 1 mệnh đề, trả dần từng mẩu (pcm 16kHz, tên engine, có_phải_stream).
+    ws_session: kết nối WebSocket ElevenLabs mở sẵn cho lượt này (nhanh hơn REST); lỗi trước mẩu đầu -> REST.
     VieNeu / ElevenLabs + bật "phát dần": nhiều mẩu nhỏ ngay khi tạo ra. Còn lại (Edge/gTTS, hoặc stream lỗi
     trước khi ra mẩu nào): 1 mẩu duy nhất chứa cả mệnh đề.
     """
     text = speech_text(text)
     if not text:
         return
+    if ws_session is not None and not ws_session.dead and CFG["tts_engine"] == "elevenlabs":
+        got_any = False
+        try:
+            async with aclosing(ws_session.stream(text)) as chunks:
+                async for pcm in chunks:
+                    got_any = True
+                    yield pcm, ws_session.engine_name, True
+        except Exception as e:
+            write_log("TTS_WARN", f"ElevenLabs WebSocket chưa dùng được cho mệnh đề này ({type(e).__name__}: {e}) -> REST")
+        if got_any:
+            return
     engine = CFG["tts_engine"]
     if CFG["tts_stream"] and engine in ("vieneu", "elevenlabs"):
         if engine == "vieneu":
