@@ -53,7 +53,8 @@ def _unit(v: np.ndarray) -> np.ndarray:
 
 
 def _new_state() -> Dict[str, Any]:
-    return {"vectors": [], "id": None, "name": "", "call": "", "status": "unknown", "asked": [], "via": ""}
+    # vectors: dấu giọng các câu gần nhất của người đang nói; good: câu đó đủ rõ để làm mẫu (speaker.sample_ok)
+    return {"vectors": [], "good": [], "id": None, "name": "", "call": "", "status": "unknown", "asked": [], "via": ""}
 
 
 def _person(name: str) -> Optional[Dict[str, Any]]:
@@ -61,10 +62,14 @@ def _person(name: str) -> Optional[Dict[str, Any]]:
 
 
 def observe(session_state: Dict[str, Any], spk: Any) -> Track:
-    """Cập nhật người đang trò chuyện theo lượt vừa nói. spk None (câu quá ngắn / model chưa sẵn sàng) -> giữ nguyên"""
+    """Cập nhật người đang trò chuyện theo lượt vừa nói.
+    spk None (câu quá ngắn / model chưa sẵn sàng) hoặc quá ít tiếng người (đứng xa, tiếng ồn) -> giữ nguyên"""
     st = session_state.get(_KEY)
     prev_call = (st or {}).get("call", "") if (st or {}).get("status") == "known" else ""
-    if spk is None or getattr(spk, "vector", None) is None:
+    unclear = spk is not None and not getattr(spk, "usable", True)
+    if unclear and st and st["status"] != "unknown":
+        write_log("VOICE", f"🔇 Câu quá ít tiếng người -> không dùng để nhận / đổi người, giữ nguyên {st['name']}")
+    if spk is None or getattr(spk, "vector", None) is None or unclear:
         if st is None:
             return Track("unknown", None, "", "", False, "", "")
         if st["status"] == "ask":
@@ -88,6 +93,7 @@ def observe(session_state: Dict[str, Any], spk: Any) -> Track:
         st = _new_state()
         session_state[_KEY] = st
     st["vectors"] = (st["vectors"] + [v])[-CONTEXT_TURNS:]
+    st["good"] = (st.get("good", []) + [bool(getattr(spk, "sample_ok", True))])[-CONTEXT_TURNS:]
 
     if m.person_id:
         if st["status"] != "known" or st["id"] != m.person_id:
@@ -97,7 +103,7 @@ def observe(session_state: Dict[str, Any], spk: Any) -> Track:
         st["via"] = "continue"
         p = next((p for p in voice_db.list_people() if p["id"] == st["id"]), None)
         if p is None:  # đã bị xóa (quên giọng / Dashboard)
-            st.update(_new_state(), vectors=st["vectors"])
+            st.update(_new_state(), vectors=st["vectors"], good=st.get("good", []))
         else:
             st["call"] = p["call"]
             write_log("VOICE", f"↪️ Tiếp nối: vẫn là {st['name']} (giống các câu trước "
@@ -134,7 +140,7 @@ def set_known(session_state: Dict[str, Any], person: Dict[str, Any]) -> None:
 def forget(session_state: Dict[str, Any]) -> None:
     st = session_state.get(_KEY)
     if st:
-        st.update(_new_state(), vectors=st["vectors"])
+        st.update(_new_state(), vectors=st["vectors"], good=st.get("good", []))
 
 
 def confirm(session_state: Dict[str, Any], name: str) -> Optional[str]:
@@ -144,7 +150,9 @@ def confirm(session_state: Dict[str, Any], name: str) -> Optional[str]:
         write_log("VOICE", f"🗣️ AI chèn {TAG_CONFIRM}: {name} nhưng server không đang hỏi người này -> bỏ qua")
         return None
     added = 0
-    for v in st["vectors"]:
+    for v, good in zip(st["vectors"], st.get("good") or [True] * len(st["vectors"])):
+        if not good:
+            continue  # câu chưa đủ rõ tiếng người -> không làm mẫu
         sim = voice_db.similarity(st["id"], v)
         if sim is not None and sim >= CONFIRM_MIN_SIMILARITY:
             try:

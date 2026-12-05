@@ -25,7 +25,7 @@ from typing import Any, Deque, Dict, List, Optional
 
 import numpy as np
 
-from autobot.audio import voice_db
+from autobot.audio import speech_check, voice_db
 from autobot.config.store import CFG
 from autobot.core.audio_format import SAMPLE_RATE
 from autobot.core.logger import write_log
@@ -37,6 +37,9 @@ MODEL_SHA256 = "700b63064ee98981186f59f247d28e56f7f6ab265d8b50ebb450db5a8ce21dc7
 
 WINDOW_SECONDS = 4.0     # đoạn to nhất tối đa 4s (đủ chính xác, ~0.1-0.3s suy luận)
 MIN_SECONDS = 1.0        # ngắn hơn thì không tính dấu giọng
+# Độ rõ tiếng người (audio/speech_check.py): dưới mức này dấu giọng chủ yếu là tiếng nền
+TRACK_MIN_SPEECH, TRACK_MIN_RATIO = 0.6, 0.20     # dùng để nhận ra / theo dõi người nói
+SAMPLE_MIN_SPEECH, SAMPLE_MIN_RATIO = 1.0, 0.35   # dùng làm MẪU giọng (ghi nhớ, gom thêm, củng cố)
 RECENT_TURNS = 30        # số lượt gần nhất giữ dấu giọng trong RAM cho Dashboard đăng ký
 _THREADS = 2
 _RETRY_SECONDS = 600
@@ -56,6 +59,27 @@ class SpeakerResult:
     match: voice_db.Match
     seconds: float
     ms: float
+    speech: Optional[float] = None   # số giây có tiếng người (None = không chấm được -> coi như rõ)
+    ratio: Optional[float] = None    # tỉ lệ khung có tiếng người
+
+    def _clear(self, min_speech: float, min_ratio: float) -> bool:
+        return self.speech is None or (self.speech >= min_speech and (self.ratio or 0.0) >= min_ratio)
+
+    @property
+    def usable(self) -> bool:
+        """Đủ tiếng người để nhận ra / theo dõi người nói"""
+        return self._clear(TRACK_MIN_SPEECH, TRACK_MIN_RATIO)
+
+    @property
+    def sample_ok(self) -> bool:
+        """Đủ rõ để lưu làm mẫu giọng"""
+        return self._clear(SAMPLE_MIN_SPEECH, SAMPLE_MIN_RATIO)
+
+    def clarity(self) -> str:
+        if self.speech is None:
+            return ""
+        flag = "" if self.sample_ok else (" ⚠️ chưa đủ rõ để làm mẫu" if self.usable else " ⚠️ quá ít tiếng người -> không dùng")
+        return f"tiếng người {self.speech:.1f}s ({self.ratio * 100:.0f}%){flag}"
 
     def note(self) -> str:
         """Ghi chú ngắn cho log / Dashboard"""
@@ -88,6 +112,7 @@ def _load() -> Any:
     t1 = time.perf_counter()
     sess.run(None, {"wav": x, "lens": np.ones(1, np.float32)})
     write_log("VOICE", f"Đã nạp model nhận diện người nói trong {t1 - t0:.1f}s, suy luận 3s mất {(time.perf_counter() - t1) * 1000:.0f} ms")
+    speech_check.get_session()  # nạp luôn model phát hiện tiếng người (cùng luồng), lỗi thì chỉ bỏ qua kiểm tra độ rõ
     return sess
 
 
@@ -149,7 +174,12 @@ def _embed_and_match(raw_pcm: bytes) -> Optional[SpeakerResult]:
     if len(x) < float(CFG["speaker_short_seconds"]) * SAMPLE_RATE:  # câu ngắn: dấu giọng kém chắc -> đòi cách biệt lớn hơn
         margin = max(margin, float(CFG["speaker_short_margin"]))
     m = voice_db.match(v, float(CFG["speaker_match_threshold"]), margin)
-    return SpeakerResult(v, m, len(seg) / SAMPLE_RATE, ms)
+    stats = speech_check.speech_stats(x)
+    res = SpeakerResult(v, m, len(seg) / SAMPLE_RATE, ms, *(stats or (None, None)))
+    if not res.usable and m.person_id:  # quá ít tiếng người: dấu giọng chủ yếu là tiếng nền -> không nhận là ai
+        res.match = voice_db.Match(None, m.name, "", m.score, m.margin)
+    res.ms = (time.perf_counter() - t0) * 1000
+    return res
 
 
 async def identify_async(raw_pcm: bytes) -> Optional[SpeakerResult]:

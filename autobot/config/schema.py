@@ -198,7 +198,8 @@ SETTINGS_SCHEMA: List[Dict[str, Any]] = [
      "key": "speaker_voice_enroll", "type": "bool", "default": True,
      "label": "Cho tự đăng ký bằng lời nói",
      "help": "AI (DxAI / Gemini) tự hiểu khi người nói muốn được nhớ giọng (nói kiểu gì cũng được) hoặc người lạ tự giới "
-             "thiệu tên -> nhớ giọng câu đó và tự gom thêm 3 câu kế tiếp cùng giọng; muốn quên -> xóa. "
+             "thiệu tên -> ghi nhớ tạm câu đó (phải đủ rõ tiếng người) và nhờ họ tự giới thiệu vài câu; có thêm câu rõ "
+             "cùng giọng mới giữ hẳn hồ sơ, không thì bỏ (đảm bảo chất lượng). Muốn quên -> hỏi lại rồi xóa. "
              "Tên đã có mà giọng không khớp thì từ chối (chống người khác ghi đè). Bộ Nội bộ không hỗ trợ. "
              "Tắt nếu robot đặt ở nơi đông người lạ."},
 

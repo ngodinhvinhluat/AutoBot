@@ -135,13 +135,15 @@ def list_people() -> List[Dict[str, Any]]:
     """Danh sách cho Dashboard (không kèm vector)"""
     with _lock:
         return [{"id": p["id"], "name": p["name"], "call": p.get("call") or p["name"],
-                 "samples": len(p.get("samples", [])), "created": p.get("created", 0)} for p in _load()]
+                 "samples": len(p.get("samples", [])), "created": p.get("created", 0),
+                 "pending": bool(p.get("pending"))} for p in _load()]
 
 
-def add_sample(name: str, call: str, vector: np.ndarray, check: bool = True) -> Dict[str, Any]:
+def add_sample(name: str, call: str, vector: np.ndarray, check: bool = True, pending: bool = False) -> Dict[str, Any]:
     """
     Thêm 1 mẫu giọng. Tên đã có (không phân biệt hoa thường) -> thêm mẫu cho người đó; cách gọi rỗng thì giữ cách cũ.
     check: người đã có >= 2 mẫu mà mẫu mới lạc giọng (< MIN_CONSISTENCY) -> VoiceDbError, không lưu.
+    pending: người MỚI tạo là hồ sơ tạm (ghi nhớ bằng lời) -> chỉ giữ khi confirm_person(), quá hạn thì prune_pending() xóa.
     """
     name = _clean_text(name, "tên")
     sample = [round(float(x), 6) for x in vector.reshape(-1)]
@@ -157,6 +159,8 @@ def add_sample(name: str, call: str, vector: np.ndarray, check: bool = True) -> 
             if len(people) >= MAX_PEOPLE:
                 raise VoiceDbError(f"Đã đủ {MAX_PEOPLE} người, hãy xóa bớt")
             person = {"id": secrets.token_hex(6), "name": name, "call": call, "samples": [], "created": int(time.time())}
+            if pending:
+                person["pending"] = True
             people.append(person)
         person["call"] = call
         person["samples"] = (person.get("samples", []) + [sample])[-MAX_SAMPLES:]
@@ -197,6 +201,27 @@ def update_person(person_id: str, call: str) -> Dict[str, Any]:
         person["call"] = call
         _save()
         return {"id": person["id"], "name": person["name"], "call": call}
+
+
+def confirm_person(person_id: str) -> None:
+    """Hồ sơ tạm đã đủ mẫu rõ -> giữ hẳn"""
+    with _lock:
+        person = next((p for p in _load() if p["id"] == person_id), None)
+        if person is not None and person.pop("pending", None) is not None:
+            _save()
+
+
+def prune_pending(max_age: float) -> List[str]:
+    """Xóa hồ sơ tạm tạo quá max_age giây mà chưa được giữ (VD server khởi động lại giữa chừng). Trả về tên đã xóa"""
+    with _lock:
+        people = _load()
+        now = time.time()
+        stale = [p for p in people if p.get("pending") and now - p.get("created", 0) > max_age]
+        if not stale:
+            return []
+        people[:] = [p for p in people if p not in stale]
+        _save()
+        return [p["name"] for p in stale]
 
 
 def delete_person(person_id: str) -> bool:

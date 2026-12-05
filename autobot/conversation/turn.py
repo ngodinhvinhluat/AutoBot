@@ -91,8 +91,8 @@ async def process_turn(ctx: TurnContext, speech: CapturedSpeech) -> None:
     # Người đang trò chuyện: phát hiện đổi người, tiếp nối mạch trò chuyện, gần giống thì hỏi lại
     track = speaker_track.observe(ctx.session_state, spk) if CFG["speaker_recognition"] else None
 
-    # Vừa ghi nhớ giọng ở lượt trước -> gom thêm mẫu từ câu này nếu cùng giọng; người quen nói rõ -> tự củng cố
-    added = voice_enroll.collect_followup(spk.vector if spk else None, ctx.session_state)
+    # Vừa ghi nhớ giọng -> giữ hẳn hồ sơ tạm / gom thêm mẫu nếu câu rõ, cùng giọng; người quen nói rõ -> tự củng cố
+    added = voice_enroll.collect_followup(spk, track, ctx.session_state)
     if added:
         write_log("VOICE", f"🗣️ Đã gom thêm 1 mẫu giọng cho {added} từ câu vừa nói")
     elif (added := voice_enroll.reinforce(spk)):
@@ -106,7 +106,7 @@ async def process_turn(ctx: TurnContext, speech: CapturedSpeech) -> None:
     if track is not None and track.status == "unknown" and guess is not None:
         voice_hint = ai_hint(guess)  # chưa nhận ra ai mà có đoán giới tính (nếu bật) -> xưng anh/chị theo giọng
     hint = "\n".join(h for h in (speaker_track.time_hint(), presence.ai_hint(seen) or voice_hint or ai_hint(guess),
-                                 voice_enroll.ai_rule(track), volume.ai_rule(volume.current_volume(ctx.device)),
+                                 voice_enroll.ai_rule(track, ctx.session_state), volume.ai_rule(volume.current_volume(ctx.device)),
                                  music.ai_rule(ctx.tts_enabled), singing.ai_rule(ctx.tts_enabled),
                                  expressive.ai_rule()) if h)
     gender_label = guess.label if guess else None
@@ -260,6 +260,7 @@ async def _await_speaker(task: "asyncio.Task[Optional[speaker.SpeakerResult]]", 
     device = str((ctx.device or {}).get("name") or ctx.device_key or "")
     speaker.remember_turn(user_text, device, res)
     write_log("VOICE", f"Giọng {res.note()} | cách biệt {m.margin:.2f} | đoạn {res.seconds:.1f}s, {res.ms:.0f} ms"
+                       + (f" | {res.clarity()}" if res.clarity() else "")
                        + (f" -> gọi \"{m.call}\"" if m.person_id else ""))
     return res
 
