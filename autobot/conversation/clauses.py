@@ -2,7 +2,11 @@
 import re
 from typing import List, Optional
 
-CLAUSE_SPLIT_PATTERN = re.compile(r"([.!?;\n]+|,\s+)")
+# Dấu hai chấm tính như dấu phẩy, chỉ khi có khoảng trắng phía sau ("nghe nha: ..."), không cắt giờ "14:30"
+CLAUSE_SPLIT_PATTERN = re.compile(r"([.!?;\n]+|[,:]\s+)")
+# Mệnh đề đầu không có dấu ngắt nào thì cắt sau chừng này chữ (~55 ký tự). Chỉ là lưới an toàn: tiếng Việt mỗi âm tiết
+# là 1 chữ, cắt sớm (8 chữ) dễ tách đôi cụm từ ("giữa | chừng") và giọng đọc hạ giọng sai chỗ
+FIRST_MAX_WORDS = 14
 
 
 def split_into_speakable_clauses(text: str, min_chars: int = 16) -> List[str]:
@@ -27,20 +31,24 @@ def extract_ready_clause(buffer: str, first: bool = False, max_chars: int = 0) -
     """
     Kiểm tra bộ đệm văn bản đang stream từ Gemini:
     - Gặp dấu kết câu (. ! ? ; \\n) và độ dài >= 10 ký tự -> tách ngay để đọc luôn.
-    - Gặp dấu phẩy (, ) và độ dài >= 22 ký tự -> tách ngay mệnh đề đầu để đọc trước.
+    - Gặp dấu phẩy / hai chấm (", " ": ") và độ dài >= 22 ký tự -> tách ngay mệnh đề đầu để đọc trước.
     - first=True (mệnh đề ĐẦU của câu trả lời): ngưỡng thấp hơn (6 / 12 ký tự) để mệnh đề đầu ngắn,
-      VieNeu tổng hợp nhanh -> loa cất tiếng sớm; các mệnh đề sau tổng hợp song song trong lúc loa đang phát.
+      tổng hợp nhanh -> loa cất tiếng sớm; các mệnh đề sau tổng hợp song song trong lúc loa đang phát.
+      Đủ FIRST_MAX_WORDS chữ mà chưa có dấu ngắt nào -> cắt ở khoảng trắng.
     - max_chars > 0: câu dài hơn mức này thì ưu tiên cắt ở dấu phẩy (gần max_chars nhất) để mệnh đề kế tiếp
       tổng hợp xong trước khi loa phát hết phần đã có (tránh khoảng lặng giữa câu). Không có dấu phẩy thì giữ cả câu.
     """
     min_strong, min_comma = (6, 12) if first else (10, 22)
     # Dấu ngắt câu mạnh đầu tiên đạt ngưỡng độ dài
-    strong_end = next((m.end() for m in re.finditer(r"[.!?;\n]+\s*", buffer) if m.end() >= min_strong), None)
+    # Ngoặc đóng ngay sau dấu câu (Em đau chỗ nào?") đi theo mệnh đề trước, không lọt sang đầu mệnh đề sau
+    # Dấu câu nằm đúng cuối bộ đệm thì chờ mẩu sau (có thể còn ngoặc đóng / dấu chấm đang tới); hết luồng thì flush() lấy nốt
+    strong_end = next((m.end() for m in re.finditer(r"(?:[.!?;\n]+[\"'”’»)\]]*)+\s*", buffer)
+                       if m.end() >= min_strong and m.end() < len(buffer)), None)
     if strong_end is not None and (not max_chars or strong_end <= max_chars):
         return buffer[:strong_end].strip(), buffer[strong_end:]
 
     # Câu chưa kết thúc (hoặc quá dài) -> cắt ở dấu phẩy
-    commas = [m.end() for m in re.finditer(r",\s+", buffer)
+    commas = [m.end() for m in re.finditer(r"[,:]\s+", buffer)
               if m.end() >= min_comma and (strong_end is None or m.end() < strong_end)]
     if max_chars:
         within = [c for c in commas if c <= max_chars]
@@ -51,6 +59,13 @@ def extract_ready_clause(buffer: str, first: bool = False, max_chars: int = 0) -
         return buffer[:cut].strip(), buffer[cut:]
     if strong_end is not None:
         return buffer[:strong_end].strip(), buffer[strong_end:]
+    # Mệnh đề đầu dài mà chưa có dấu ngắt nào -> cắt sau FIRST_MAX_WORDS chữ (chữ đã trọn, có khoảng trắng sau)
+    # để loa không phải chờ tới dấu câu đầu tiên
+    if first:
+        words = list(re.finditer(r"\S+\s+", buffer))
+        if len(words) >= FIRST_MAX_WORDS:
+            cut = words[FIRST_MAX_WORDS - 1].end()
+            return buffer[:cut].strip(), buffer[cut:]
     return None, buffer
 
 
