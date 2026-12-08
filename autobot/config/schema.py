@@ -19,6 +19,7 @@ S_COMMON = "Chung"
 S_EL = "Giọng ElevenLabs"
 S_PLAY = "Phát ra loa"
 S_VOICE = "Xưng hô theo giọng"
+S_ADDRESS = "Khi nào trả lời"
 
 _TTS_RATES = ("-20%", "-10%", "+0%", "+10%", "+20%", "+30%")
 
@@ -153,6 +154,30 @@ SETTINGS_SCHEMA: List[Dict[str, Any]] = [
     {"group": G_AI, "section": S_COMMON, "key": "history_turns", "type": "range", "default": 20, "min": 2, "max": 60, "step": 1, "unit": "lượt",
      "label": "Số lượt hội thoại AI ghi nhớ",
      "help": "Ngữ cảnh gắn theo thiết bị: ESP32 mất kết nối rồi vào lại vẫn nhớ. Không nói gì 30 phút thì bắt đầu cuộc trò chuyện mới."},
+
+    # --- Khi nào trả lời ---
+    {"group": G_AI, "section": S_ADDRESS, "key": "reply_mode", "type": "select", "default": "name",
+     "label": "Khi nào bot trả lời",
+     "options": [["name", "Chỉ khi được gọi tên / đang trò chuyện"], ["always", "Mọi câu nghe được (như cũ)"]],
+     "help": "Gọi đúng tên bot (ở bất kỳ chỗ nào trong câu) thì trả lời. Bot vừa nói xong thì trong ít giây sau người "
+             "dùng đáp tiếp không cần gọi lại tên — AI tự hiểu câu đó có nói với bot không, người trong phòng đang nói "
+             "với nhau thì im lặng. Còn lại bỏ qua, không gọi AI. Chế độ bấm nút để nói (VAD manual) luôn trả lời."},
+    {"group": G_AI, "section": S_ADDRESS, "show_if": {"reply_mode": ["name"]},
+     "key": "bot_names", "type": "text", "default": "Doxi, Đô Si, Doxy",
+     "label": "Tên gọi bot (ngăn bởi dấu phẩy)",
+     "help": "So khớp không phân biệt dấu / hoa thường / khoảng trắng; tên từ 6 chữ cái cho lệch 1 chữ. Nhận dạng giọng "
+             "nói hay viết sai tên kiểu nào (xem cột \"Bạn nói\" ở Lịch sử hội thoại) thì thêm cách viết đó vào đây."},
+    {"group": G_AI, "section": S_ADDRESS, "show_if": {"reply_mode": ["name"]},
+     "key": "bot_aliases", "type": "text",
+     "default": "AI của Indus, AI của Industrial, AI team Industrial, AI của DX, AI DX, DX ơi, DxAI ơi, Đi Ích ơi, AIKO",
+     "label": "Cách gọi gián tiếp (ngăn bởi dấu phẩy)",
+     "help": "Lấy theo lời bot tự giới thiệu khi được hỏi \"bạn là ai\" (\"AIKO, cô em đồng nghiệp của team Industrial\"). "
+             "Nhắc tới một cụm trong này cũng tính là gọi bot. Cụm ngắn hay gặp trong chuyện thường (\"DX\", \"DxAI\" "
+             "khi bàn dự án) nên kèm \"ơi\"; bị trả lời nhầm thì sửa / xóa bớt."},
+    {"group": G_AI, "section": S_ADDRESS, "show_if": {"reply_mode": ["name"]},
+     "key": "follow_up_seconds", "type": "range", "default": 20, "min": 0, "max": 120, "step": 5, "unit": "s",
+     "label": "Nói tiếp không cần gọi tên trong",
+     "help": "Tính từ lúc bot nói xong. 0 = câu nào cũng phải gọi tên."},
 
     # --- Xưng hô theo giọng ---
     {"group": G_AI, "section": S_VOICE, "key": "gender_detect", "type": "bool", "default": False,

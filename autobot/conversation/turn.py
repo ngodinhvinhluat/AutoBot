@@ -14,7 +14,7 @@ from autobot.audio import speaker
 from autobot.audio.gender import GenderGuess, ai_hint, detect_gender_async
 from autobot.audio.vad import CapturedSpeech
 from autobot.config.store import CFG
-from autobot.conversation import music, singing, speaker_track, voice_enroll, volume
+from autobot.conversation import addressing, history, music, singing, speaker_track, voice_enroll, volume
 from autobot.music import library
 from autobot.conversation.pipeline import stream_ai_and_tts_clauses
 from autobot.conversation.sessions import reset_session_if_stale
@@ -77,6 +77,15 @@ async def process_turn(ctx: TurnContext, speech: CapturedSpeech) -> None:
         return
 
     write_log("STT_DONE", f"Nhận diện giọng nói ({stt_name}) trong {stt_elapsed:.2f}s -> \"{user_text}\"")
+    # Chế độ "chỉ trả lời khi được gọi": không gọi tên bot, không đang trò chuyện -> bỏ qua, không gọi AI
+    decision = addressing.decide(user_text, ctx.session_state, ctx.vad_mode)
+    if not decision.reply:
+        gender_task.cancel()
+        speaker_task.cancel()
+        await _ignore_not_addressed(ctx, user_text, decision)
+        return
+    if CFG["reply_mode"] == addressing.MODE_NAME:
+        write_log("ADDRESS", f"👂 Trả lời vì {decision.reason}")
     guess = await _await_gender(gender_task)
     spk = await _await_speaker(speaker_task, ctx, user_text)
     # Ai đang đứng trước camera (bỏ phiếu trên vài giây gần nhất). Nhận ra người quen -> gọi theo tên, bỏ qua đoán giọng
@@ -109,7 +118,8 @@ async def process_turn(ctx: TurnContext, speech: CapturedSpeech) -> None:
         voice_hint = ai_hint(guess)  # chưa nhận ra ai mà có đoán giới tính (nếu bật) -> xưng anh/chị theo giọng
     # Nhãn người nói gắn trước câu trong ngữ cảnh AI: nhiều người thay nhau nói thì AI biết câu nào của ai
     speaker_label = speaker_track.label(track, seen.name if seen is not None and seen.person_id else "")
-    hint = "\n".join(h for h in (speaker_track.time_hint(), presence.ai_hint(seen) or voice_hint or ai_hint(guess),
+    hint = "\n".join(h for h in (speaker_track.time_hint(), addressing.ai_rule(decision),
+                                 presence.ai_hint(seen) or voice_hint or ai_hint(guess),
                                  speaker_track.label_rule() if speaker_label else "",
                                  voice_enroll.ai_rule(track, ctx.session_state), voice_enroll.memory_rule(),
                                  volume.ai_rule(volume.current_volume(ctx.device)),
@@ -161,7 +171,7 @@ async def process_turn(ctx: TurnContext, speech: CapturedSpeech) -> None:
         return extra
 
     # Chạy luồng cuốn chiếu: Gemini Stream tới đâu -> cắt Chunk mệnh đề -> TTS & gửi PCM về loa tới đó
-    await stream_ai_and_tts_clauses(
+    replied = await stream_ai_and_tts_clauses(
         websocket=ws,
         user_text=user_text,
         session_state=ctx.session_state,
@@ -180,6 +190,11 @@ async def process_turn(ctx: TurnContext, speech: CapturedSpeech) -> None:
         await _play_track(ctx, found_track)
     elif song_task is not None:
         await _play_song(ctx, song_task)
+    # Bot vừa nói xong -> người dùng đáp tiếp trong ít giây tới không cần gọi tên; AI chọn im lặng -> đóng cửa sổ
+    if replied:
+        addressing.mark_replied(ctx.session_state)
+    else:
+        addressing.close_window(ctx.session_state)
     await ws.send_text("END_OF_TTS")
 
 
@@ -270,6 +285,14 @@ async def _await_speaker(task: "asyncio.Task[Optional[speaker.SpeakerResult]]", 
                        + (f" | {res.clarity()}" if res.clarity() else "")
                        + (f" -> gọi \"{m.call}\"" if m.person_id else ""))
     return res
+
+
+async def _ignore_not_addressed(ctx: TurnContext, user_text: str, decision: "addressing.Decision") -> None:
+    """Câu không nói với bot: ghi log + Dashboard, không gửi gì cho AI / loa, mở lại mic"""
+    write_log("ADDRESS", f"🙉 Bỏ qua \"{user_text}\": {decision.reason}")
+    entry = history.add_turn(0, user_text)
+    entry.update(turn="-", ai="🙉 (chưa gọi tên bot - bỏ qua)", latency="-")
+    await ctx.websocket.send_text("END_OF_TTS")
 
 
 async def _handle_no_text(ctx: TurnContext, speech: CapturedSpeech, stt_elapsed: float) -> None:

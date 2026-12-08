@@ -19,7 +19,7 @@ from autobot.ai import providers
 from autobot.ai.local_fallback import local_contextual_fallback
 from autobot.ai.reply_tags import ReplyTag
 from autobot.config.store import CFG
-from autobot.conversation import history
+from autobot.conversation import addressing, history
 from autobot.conversation.clauses import split_into_speakable_clauses
 from autobot.core.audio_format import BYTES_PER_SECOND
 from autobot.core.logger import write_log
@@ -61,11 +61,12 @@ async def stream_ai_and_tts_clauses(
     turn_start_time: float,
     tts_enabled: bool = True,
     **kwargs: Any,
-) -> None:
-    """Mở sẵn WebSocket ElevenLabs ngay đầu lượt (song song lúc AI đang nghĩ), chạy lượt, luôn đóng kết nối khi xong."""
+) -> bool:
+    """Mở sẵn WebSocket ElevenLabs ngay đầu lượt (song song lúc AI đang nghĩ), chạy lượt, luôn đóng kết nối khi xong.
+    Trả về True nếu bot đã trả lời (False = AI chọn im lặng vì câu không nói với bot)."""
     tts_ws = DialogueSession.start_if_usable() if tts_enabled else None
     try:
-        await _stream_turn(websocket, user_text, session_state, output_format, turn_start_time, tts_enabled,
+        return await _stream_turn(websocket, user_text, session_state, output_format, turn_start_time, tts_enabled,
                            tts_ws=tts_ws, **kwargs)
     finally:
         if tts_ws is not None:
@@ -86,7 +87,7 @@ async def _stream_turn(
     on_reply_tags: Optional[Callable[[List[ReplyTag], bool], Any]] = None,  # trả về str | None, hoặc awaitable của nó
     on_live_tags: Optional[Callable[[List[ReplyTag]], Awaitable[None]]] = None,
     tts_ws: Optional[DialogueSession] = None,
-) -> None:
+) -> bool:
     """
     ai_hint: ghi chú (xưng hô theo giọng, quy tắc ghi nhớ giọng) chỉ gửi kèm câu nói cho AI ở lượt này;
     log / Dashboard / ngữ cảnh lưu lại / bộ Nội bộ dùng câu gốc.
@@ -281,7 +282,12 @@ async def _stream_turn(
             write_log("AI_ERROR", f"Lỗi gọi {provider.label} ({type(e).__name__}: {e}) -> Dùng bộ Nội bộ")
         await check_live_tags()  # thẻ nằm cuối câu trả lời / AI chỉ trả về thẻ
         tags = chat.tag_filter.tags
-        if tags and on_reply_tags is not None:
+        # AI hiểu câu này không nói với bot (người trong phòng nói với nhau) -> im lặng, không lưu vào ngữ cảnh
+        silent = ai_ok and not emitted_any and addressing.is_silent(tags)
+        if silent:
+            write_log("ADDRESS", f"🤫 AI cho rằng câu \"{user_text}\" không nói với bot -> im lặng")
+            conv_entry["ai"], conv_entry["latency"] = "🤫 (không nói với bot - im lặng)", "-"
+        elif tags and on_reply_tags is not None:
             try:
                 extra = on_reply_tags(tags, emitted_any)
                 if inspect.isawaitable(extra):  # VD chờ tìm bài nhạc (câu dẫn vẫn đang được đọc ở tầng 2, 3)
@@ -292,12 +298,13 @@ async def _stream_turn(
             for c in split_into_speakable_clauses(extra or ""):
                 chat.reply_texts.append(c)  # câu đọc thêm cũng vào ngữ cảnh -> AI biết là chưa lưu được
                 await emit(c)
-        if not emitted_any:
+        if not emitted_any and not silent:
             if ai_ok:
                 await emit(NOT_HEARD_REPLY)
             else:
                 await emit_local_fallback()
-        chat.save_to_history()
+        if not silent:
+            chat.save_to_history()
     else:
         if problem:
             write_log("AI_WARN", f"{problem} -> Dùng bộ Nội bộ")
@@ -311,3 +318,4 @@ async def _stream_turn(
         for t in (tts_task, sender_task):
             if not t.done():
                 t.cancel()
+    return emitted_any
