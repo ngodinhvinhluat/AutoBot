@@ -14,6 +14,9 @@ Tự ghi nhớ / quên giọng nói khi người dùng muốn — AI (DxAI / Gem
    Không lưu được mà AI đã lỡ nói "nhớ rồi" -> đọc thêm 1 câu đính chính.
    Câu dùng để ghi nhớ phải ĐỦ RÕ tiếng người (speaker.sample_ok, audio/speech_check.py), không thì nhờ nói lại gần hơn:
    gặp thật hồ sơ tạo từ câu chỉ có 10% tiếng người -> mẫu toàn tiếng nền, ai nói cũng "giống".
+   Câu xưng tên chưa đủ rõ -> KHÔNG đọc thêm "à khoan, nói lại tên" (gặp thật: AI vừa nhờ giới thiệu bản thân thì loa
+   lại bắt nói lại tên -> lủng củng), mà ghi nhận ý định: câu RÕ kế tiếp của giọng chưa quen, cùng mạch người nói
+   (thường chính là câu tự giới thiệu) được dùng để ghi nhớ (enroll_waiting); hết INTRO_TURNS lượt chưa có -> bỏ.
 3. Hồ sơ mới ghi nhớ bằng lời là hồ sơ TẠM: AI nhờ người đó tự giới thiệu sơ qua về bản thân. Trong INTRO_TURNS lượt
    kế tiếp phải có >= 1 câu rõ, cùng giọng với câu đăng ký (>= FOLLOWUP_MIN_SIMILARITY) thì mới giữ hẳn; không có
    (không giới thiệu / nói xa / người khác chen vào) -> bỏ hồ sơ, đảm bảo chất lượng ghi nhớ.
@@ -74,9 +77,16 @@ def ai_rule(track: Optional[speaker_track.Track], session_state: Optional[Dict[s
     session_state = session_state if session_state is not None else {}
     enroll = session_state.get("voice_enroll") or {}
     dropped = session_state.pop("voice_enroll_dropped", "")
+    wait = session_state.get("enroll_wait")
     if track.status == "known" and enroll.get("pending") and enroll.get("id") == track.person_id:
-        status = (f"giọng đang nói bạn vừa ghi nhớ TẠM là {track.name}, đang nghe thêm để nhớ chắc (họ chưa giới thiệu "
-                  f"về bản thân thì có thể nhắc nhẹ 1 lần, đừng nài)")
+        status = (f"giọng đang nói bạn vừa ghi nhớ TẠM là {track.name}, đang nghe thêm để nhớ chắc ("
+                  + ("họ vừa tự giới thiệu rồi: cứ trò chuyện tiếp tự nhiên, đừng hỏi lại tên hay nhờ giới thiệu nữa"
+                     if enroll.get("intro_done") else
+                     "họ chưa giới thiệu về bản thân thì có thể nhắc nhẹ 1 lần, đừng nài") + ")")
+    elif wait and track.status != "known":
+        status = (f"người đang nói đã xưng là {wait['call'] or wait['name']} nhưng câu đó nghe chưa đủ rõ để nhớ giọng; "
+                  f"câu rõ kế tiếp của họ (VD lúc tự giới thiệu) sẽ tự được dùng để nhớ -> gọi họ theo tên đó, KHÔNG chèn "
+                  f"thẻ ghi nhớ lại, không nói chưa nghe rõ, không bắt nói lại tên")
     elif track.status == "known":
         status = (f"giọng đang nói bạn ĐÃ nhớ là {track.name}; nếu người này xưng một tên KHÁC thì đừng chèn thẻ "
                   f"mà hỏi lại cho rõ")
@@ -97,6 +107,15 @@ def ai_rule(track: Optional[speaker_track.Track], session_state: Optional[Dict[s
             f"đã quên. Không chèn thẻ cho người khác được nhắc tới; "
             f"câu GỌI tên ai đó (VD \"Huệ ơi\", \"anh Luật ơi\", \"Lan à\") là đang gọi người khác, KHÔNG phải tự giới "
             f"thiệu -> không chèn thẻ. Không đọc, không nhắc tới thẻ.]")
+
+
+def memory_rule() -> str:
+    """Gặp thật 05/12: AI tự gọi công cụ bộ nhớ dài hạn của agent DxAI để "lưu sở thích", kênh tắt bộ nhớ đó -> AI xin
+    lỗi "lỡ hứa nhớ mà chưa lưu được" rồi đọc cả hướng dẫn cấu hình cho quản trị viên ra loa"""
+    return ("[Ghi chú hệ thống, không đọc ra: thứ duy nhất thiết bị này nhớ LÂU DÀI là giọng nói (hệ thống tự lo theo quy "
+            "tắc ghi nhớ giọng); chuyện trong buổi trò chuyện này bạn vẫn nhớ theo ngữ cảnh. Không gọi công cụ lưu bộ "
+            "nhớ / ghi nhớ thông tin người dùng, không hứa lưu sở thích lâu dài, không nói về cài đặt, quản trị viên "
+            "hay định danh.]")
 
 
 def _clean_name(raw: str) -> str:
@@ -133,8 +152,20 @@ def _enroll(name: str, call: str, spk: Any, gender_label: Optional[str],
     """(đã lưu?, câu nói lại cho người dùng)"""
     if not name:
         return False, "Bạn cho mình biết tên để mình nhớ giọng nhé."
+    st = session_state.get("voice_enroll") or {}
+    if any(a is spk.vector for a in st.get("anchor", [])):
+        return True, ""  # câu này đã dùng để ghi nhớ ngay đầu lượt (enroll_waiting) -> AI chèn thẻ lại thì bỏ qua
     if not getattr(spk, "sample_ok", True):
-        return False, "Mình chưa nghe rõ giọng, bạn lại gần thiết bị rồi nói lại tên giúp mình nhé."
+        # Câu xưng tên chưa đủ rõ (đứng xa / ồn): không bắt nói lại tên (AI thường đã nhờ họ giới thiệu bản thân),
+        # chờ câu rõ kế tiếp của giọng chưa quen -> enroll_waiting() dùng câu đó để ghi nhớ
+        wait = session_state.get("enroll_wait")
+        if not wait or wait["name"].casefold() != name.casefold():
+            session_state["enroll_wait"] = {
+                "name": name, "call": call, "gender": gender_label, "left": INTRO_TURNS,
+                "until": time.time() + FOLLOWUP_SECONDS,
+                # câu xưng tên đã vào mạch theo dõi người nói -> câu dùng để nhớ phải cùng mạch (không đổi người)
+                "gen": speaker_track.generation(session_state) if getattr(spk, "usable", True) else None}
+        return False, ""
     m = spk.match
     existing = next((p for p in voice_db.list_people() if p["name"].casefold() == name.casefold()), None)
     if existing and m.person_id != existing["id"] and not m.person_id \
@@ -216,6 +247,12 @@ def apply_tags(tags: List[ReplyTag], spk: Any, gender_label: Optional[str], sess
         raw_name = tag.args[0] if tag.args else ""
         ok, msg = _enroll(_clean_name(raw_name), tag.args[1] if len(tag.args) > 1 else "", spk, gender_label,
                           session_state)
+    if not msg:
+        write_log("VOICE", f"🗣️ AI yêu cầu {tag.kind} {tag.args} | giọng {spk.note() if spk else '?'} -> "
+                           + ("đã ghi nhớ từ câu này ngay đầu lượt, bỏ qua" if ok else
+                              f"⏳ câu chưa đủ rõ ({spk.clarity() if hasattr(spk, 'clarity') else '?'}) -> chưa lưu, "
+                              f"chờ câu rõ kế tiếp (tối đa {INTRO_TURNS} lượt) để ghi nhớ, không bắt nói lại tên"))
+        return None if ai_said or ok else "Bạn giới thiệu sơ qua về bản thân vài câu giúp mình nhé."
     write_log("VOICE", f"🗣️ AI yêu cầu {tag.kind} {tag.args} | giọng {spk.note() if spk else '?'} -> "
                        f"{'✅' if ok else '❌'} {msg}")
     if ok and ai_said:
@@ -237,6 +274,41 @@ def _end_followup(session_state: Dict[str, Any], st: Dict[str, Any], why: str) -
                        f"-> không giữ hồ sơ 1 mẫu (đảm bảo chất lượng)")
 
 
+def enroll_waiting(spk: Any, track: Optional[speaker_track.Track],
+                   session_state: Dict[str, Any]) -> Optional[speaker_track.Track]:
+    """Đầu lượt: đang chờ ghi nhớ (câu xưng tên trước đó chưa đủ rõ) mà câu này RÕ, giọng chưa quen, cùng mạch người
+    nói -> ghi nhớ (hồ sơ tạm) từ câu này. Trả về người đang trò chuyện mới nếu vừa ghi nhớ"""
+    w = session_state.get("enroll_wait")
+    if not w:
+        return None
+    if not enabled() or time.time() > w["until"]:
+        session_state.pop("enroll_wait", None)
+        return None
+    if spk is None or spk.vector is None:
+        return None  # câu quá ngắn: không tính lượt
+    m = spk.match
+    same_flow = w["gen"] is None or speaker_track.generation(session_state) == w["gen"]
+    unknown_voice = not m.person_id and (track is None or track.status != "known")
+    if getattr(spk, "sample_ok", True) and unknown_voice and same_flow:
+        session_state.pop("enroll_wait", None)
+        ok, msg = _enroll(w["name"], w["call"], spk, w["gender"], session_state)
+        write_log("VOICE", f"🗣️ Ghi nhớ giọng {w['name']} từ câu rõ này ({spk.clarity()}), câu xưng tên trước đó chưa "
+                           f"đủ rõ -> {'✅' if ok else '❌'} {msg}")
+        if not ok:
+            return None
+        session_state["voice_enroll"]["intro_done"] = True
+        return speaker_track.current(session_state)
+    why = ("câu chưa đủ rõ tiếng người" if not getattr(spk, "sample_ok", True)
+           else f"giọng của {m.name or track.name}" if not unknown_voice else "đã đổi sang người khác")
+    w["left"] -= 1
+    write_log("VOICE", f"⏳ Chờ ghi nhớ giọng {w['name']}: chưa dùng câu này ({why}), còn {w['left']} lượt")
+    if w["left"] <= 0:
+        session_state.pop("enroll_wait", None)
+        session_state["voice_enroll_dropped"] = w["call"] or w["name"]
+        write_log("VOICE", f"🗑️ Bỏ ghi nhớ giọng {w['name']}: {INTRO_TURNS} lượt chưa có câu rõ cùng giọng")
+    return None
+
+
 def collect_followup(spk: Any, track: Optional[speaker_track.Track], session_state: Dict[str, Any]) -> Optional[str]:
     """Sau khi ghi nhớ bằng lời: giữ hẳn hồ sơ tạm + gom thêm mẫu từ các câu kế tiếp RÕ, CÙNG GIỌNG.
     Trả về tên nếu vừa thêm 1 mẫu"""
@@ -253,6 +325,8 @@ def collect_followup(spk: Any, track: Optional[speaker_track.Track], session_sta
         return None
     if spk is None or spk.vector is None:
         return None  # câu quá ngắn: không tính lượt
+    if any(a is spk.vector for a in st["anchor"]):
+        return None  # chính câu vừa dùng để ghi nhớ ở đầu lượt này
     if track is not None and not (track.status == "known" and track.person_id == st["id"]):
         _end_followup(session_state, st, "có giọng khác chen vào")
         return None

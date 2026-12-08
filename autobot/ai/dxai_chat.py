@@ -50,14 +50,16 @@ class DxAIChatTurn:
     """Ngữ cảnh nằm trong session_state["dxai_messages"] (gắn theo thiết bị), cùng giao diện với GeminiChatTurn.
     stream_clauses() có thể bị hủy giữa chừng (timeout) -> phần đã nói vẫn giữ trong reply_texts để lưu ngữ cảnh."""
 
-    def __init__(self, api_key: str, session_state: Dict[str, Any], user_text: str, hint: str = "") -> None:
-        """hint: ghi chú hệ thống chỉ gửi kèm lượt này; ngữ cảnh lưu lại chỉ giữ câu nói gốc (prompt gọn, không lẫn người cũ)"""
+    def __init__(self, api_key: str, session_state: Dict[str, Any], user_text: str, hint: str = "",
+                 speaker: str = "") -> None:
+        """hint: ghi chú hệ thống chỉ gửi kèm lượt này; ngữ cảnh lưu lại chỉ giữ câu nói gốc (prompt gọn, không lẫn người cũ)
+        speaker: nhãn người nói (conversation/speaker_track.label) gắn trước câu nói, cả trong ngữ cảnh lưu lại"""
         self.api_key = api_key
         self.cfg = _settings()
         self.history: List[Dict[str, str]] = session_state.setdefault("dxai_messages", [])
         self.session_id = session_state.setdefault("dxai_session_id", str(uuid.uuid4()))
-        self.user_text = user_text
-        self.prompt_text = f"{hint}\n{user_text}" if hint else user_text
+        self.user_text = f"[{speaker}] {user_text}" if speaker else user_text
+        self.prompt_text = f"{hint}\n{self.user_text}" if hint else self.user_text
         self.tag_filter = ReplyTagFilter()
         self.reply_texts: List[str] = []
         self.t0 = time.perf_counter()

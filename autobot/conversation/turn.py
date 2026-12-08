@@ -90,6 +90,8 @@ async def process_turn(ctx: TurnContext, speech: CapturedSpeech) -> None:
     reset_session_if_stale(ctx.session_state)
     # Người đang trò chuyện: phát hiện đổi người, tiếp nối mạch trò chuyện, gần giống thì hỏi lại
     track = speaker_track.observe(ctx.session_state, spk) if CFG["speaker_recognition"] else None
+    # Câu xưng tên trước đó chưa đủ rõ -> câu rõ này của giọng chưa quen dùng để ghi nhớ luôn
+    track = voice_enroll.enroll_waiting(spk, track, ctx.session_state) or track
 
     # Vừa ghi nhớ giọng -> giữ hẳn hồ sơ tạm / gom thêm mẫu nếu câu rõ, cùng giọng; người quen nói rõ -> tự củng cố
     added = voice_enroll.collect_followup(spk, track, ctx.session_state)
@@ -105,8 +107,12 @@ async def process_turn(ctx: TurnContext, speech: CapturedSpeech) -> None:
     voice_hint = speaker_track.ai_hint(track) if track is not None else speaker.ai_hint(spk)
     if track is not None and track.status == "unknown" and guess is not None:
         voice_hint = ai_hint(guess)  # chưa nhận ra ai mà có đoán giới tính (nếu bật) -> xưng anh/chị theo giọng
+    # Nhãn người nói gắn trước câu trong ngữ cảnh AI: nhiều người thay nhau nói thì AI biết câu nào của ai
+    speaker_label = speaker_track.label(track, seen.name if seen is not None and seen.person_id else "")
     hint = "\n".join(h for h in (speaker_track.time_hint(), presence.ai_hint(seen) or voice_hint or ai_hint(guess),
-                                 voice_enroll.ai_rule(track, ctx.session_state), volume.ai_rule(volume.current_volume(ctx.device)),
+                                 speaker_track.label_rule() if speaker_label else "",
+                                 voice_enroll.ai_rule(track, ctx.session_state), voice_enroll.memory_rule(),
+                                 volume.ai_rule(volume.current_volume(ctx.device)),
                                  music.ai_rule(ctx.tts_enabled), singing.ai_rule(ctx.tts_enabled),
                                  expressive.ai_rule()) if h)
     gender_label = guess.label if guess else None
@@ -164,6 +170,7 @@ async def process_turn(ctx: TurnContext, speech: CapturedSpeech) -> None:
         tts_enabled=ctx.tts_enabled,
         send_lead=ctx.send_lead,
         ai_hint=hint,
+        speaker=speaker_label,
         voice_note=" · ".join(n for n in ((guess.note() if guess else ""), (spk.note() if spk else ""),
                                           (seen.note() if seen else "")) if n),
         on_reply_tags=on_reply_tags,

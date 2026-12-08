@@ -1064,8 +1064,28 @@ CANON = [
 ]
 
 
+_VI_DIG = ["không", "một", "hai", "ba", "bốn", "năm", "sáu", "bảy", "tám", "chín"]
+
+
+def num_vi(n: int) -> str:
+    """Số nguyên 0..9999 -> chữ như đọc (giọng Nam: "ngàn", "lẻ")"""
+    if n < 10:
+        return _VI_DIG[n]
+    if n < 100:
+        t, u = divmod(n, 10)
+        head = "mười" if t == 1 else _VI_DIG[t] + " mươi"
+        tail = "" if u == 0 else " lăm" if u == 5 else " mốt" if (u == 1 and t > 1) else " " + _VI_DIG[u]
+        return head + tail
+    if n < 1000:
+        h, r = divmod(n, 100)
+        return _VI_DIG[h] + " trăm" + ("" if r == 0 else " lẻ " + _VI_DIG[r] if r < 10 else " " + num_vi(r))
+    th, r = divmod(n, 1000)
+    return num_vi(th) + " ngàn" + ("" if r == 0 else " không trăm " + num_vi(r) if r < 100 else " " + num_vi(r))
+
+
 def canon_text(t: str) -> str:
     t = " ".join(str(t or "").split())
+    t = re.sub(r"(?<![\w.,-])\d{1,4}(?![\w.,]*\w)", lambda m: num_vi(int(m.group(0))), t)  # "1 cái" -> "một cái"
     t = re.sub(r"(?<!\S)\?(?=\S)|(?<=\S)\?(?=\S)", "? ", t)  # "?ví" -> "? ví" ("?" luôn đứng riêng)
     for pat, rep_ in CANON:
         t = re.sub(r"(?<!\w)(?:" + pat + r")(?!\w)", rep_, t, flags=re.IGNORECASE)

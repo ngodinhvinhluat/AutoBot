@@ -14,6 +14,10 @@ Luồng mỗi lượt (observe):
    lượt sau "asked": họ xác nhận -> AI chèn [[DUNG_LA: X]] -> confirm(): thành "known" + thêm các câu vừa nói làm mẫu.
    Họ nói không phải -> AI xin tên -> [[NHO_GIONG: ...]] như thường.
 5. Còn lại -> "unknown".
+
+Ngữ cảnh gửi AI: mỗi câu người dùng kèm nhãn người nói (label(), VD "[Luật]", "[chưa rõ ai]") -> nhiều người cùng nói
+thì AI thấy ai nói câu nào. Gặp thật 05/12: Luật chen vào hỏi "có biết tôi là ai" (AI đáp "anh Luật"), lượt sau
+Tuyết nói tiếp, ngữ cảnh không có nhãn nên AI tưởng mình gọi nhầm Tuyết là anh Luật và xin lỗi.
 """
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -34,6 +38,7 @@ CONFIRM_MIN_SIMILARITY = 0.30   # câu đưa vào mẫu khi người dùng xác 
 TAG_CONFIRM = "DUNG_LA"
 
 _KEY = "speaker_track"
+UNKNOWN_LABEL = "chưa rõ ai"
 _WEEKDAYS = ["thứ Hai", "thứ Ba", "thứ Tư", "thứ Năm", "thứ Sáu", "thứ Bảy", "Chủ nhật"]
 
 
@@ -54,7 +59,9 @@ def _unit(v: np.ndarray) -> np.ndarray:
 
 def _new_state() -> Dict[str, Any]:
     # vectors: dấu giọng các câu gần nhất của người đang nói; good: câu đó đủ rõ để làm mẫu (speaker.sample_ok)
-    return {"vectors": [], "good": [], "id": None, "name": "", "call": "", "status": "unknown", "asked": [], "via": ""}
+    # gen: tăng mỗi lần bắt đầu theo dõi người mới (đổi người) -> biết 2 lượt có cùng 1 người nói liền mạch không
+    return {"vectors": [], "good": [], "id": None, "name": "", "call": "", "status": "unknown", "asked": [], "via": "",
+            "gen": 0}
 
 
 def _person(name: str) -> Optional[Dict[str, Any]]:
@@ -91,6 +98,7 @@ def observe(session_state: Dict[str, Any], spk: Any) -> Track:
                                + (f" (trước đó là {st['name']})" if st["name"] else ""))
     if st is None or changed:
         st = _new_state()
+        session_state["speaker_gen"] = st["gen"] = session_state.get("speaker_gen", 0) + 1
         session_state[_KEY] = st
     st["vectors"] = (st["vectors"] + [v])[-CONTEXT_TURNS:]
     st["good"] = (st.get("good", []) + [bool(getattr(spk, "sample_ok", True))])[-CONTEXT_TURNS:]
@@ -103,7 +111,7 @@ def observe(session_state: Dict[str, Any], spk: Any) -> Track:
         st["via"] = "continue"
         p = next((p for p in voice_db.list_people() if p["id"] == st["id"]), None)
         if p is None:  # đã bị xóa (quên giọng / Dashboard)
-            st.update(_new_state(), vectors=st["vectors"], good=st.get("good", []))
+            st.update(_new_state(), vectors=st["vectors"], good=st.get("good", []), gen=st.get("gen", 0))
         else:
             st["call"] = p["call"]
             write_log("VOICE", f"↪️ Tiếp nối: vẫn là {st['name']} (giống các câu trước "
@@ -120,6 +128,34 @@ def observe(session_state: Dict[str, Any], spk: Any) -> Track:
     known = st["status"] == "known"
     return Track(st["status"], st["id"], st["name"], st["call"], changed and bool(prev_call) and not
                  (known and st["call"] == prev_call), prev_call, st["via"] if known else "")
+
+
+def generation(session_state: Dict[str, Any]) -> int:
+    """Số thứ tự người đang được theo dõi (đổi người -> số mới); 0 = chưa theo dõi ai"""
+    return int((session_state.get(_KEY) or {}).get("gen", 0))
+
+
+def current(session_state: Dict[str, Any]) -> Track:
+    """Người đang trò chuyện theo trạng thái hiện tại (VD ngay sau khi vừa ghi nhớ giọng trong lượt này)"""
+    st = session_state.get(_KEY) or _new_state()
+    known = st["status"] == "known"
+    return Track(st["status"], st["id"], st["name"], st["call"], False, "", st["via"] if known else "")
+
+
+def label(track: Optional[Track], seen_name: str = "") -> str:
+    """Nhãn người nói gắn vào câu trong ngữ cảnh AI. Không bật nhận diện -> "" (không gắn nhãn)"""
+    if seen_name:
+        return seen_name
+    if track is None:
+        return ""
+    return track.name if track.status == "known" else UNKNOWN_LABEL
+
+
+def label_rule() -> str:
+    return (f"[Ghi chú hệ thống, không đọc ra: mỗi câu người dùng có nhãn người nói ở đầu (VD \"[Luật]\", "
+            f"\"[{UNKNOWN_LABEL}]\") do hệ thống ghi theo giọng; nhiều người có thể thay nhau nói. Không đọc nhãn ra. "
+            f"Mỗi câu trả lời trước là cho đúng người có nhãn ở câu đó, nên không xin lỗi vì đã gọi tên người "
+            f"trước. Nếu được hỏi có phân biệt được giọng không / ai vừa nói: trả lời theo các nhãn này.]")
 
 
 def effective_spk(session_state: Dict[str, Any], spk: Any) -> Any:
@@ -140,7 +176,7 @@ def set_known(session_state: Dict[str, Any], person: Dict[str, Any]) -> None:
 def forget(session_state: Dict[str, Any]) -> None:
     st = session_state.get(_KEY)
     if st:
-        st.update(_new_state(), vectors=st["vectors"], good=st.get("good", []))
+        st.update(_new_state(), vectors=st["vectors"], good=st.get("good", []), gen=st.get("gen", 0))
 
 
 def confirm(session_state: Dict[str, Any], name: str) -> Optional[str]:
@@ -171,7 +207,10 @@ def ai_hint(track: Track) -> str:
     tail = ("Tuyệt đối không nói mình \"được báo\", \"có ghi chú\", không nhắc tới nhận diện giọng nói, "
             "không tự nói chuyện nhớ / chưa nhớ giọng nếu người dùng không hỏi.]")
     if track.status == "known":
-        return (f"[Ghi chú hệ thống, không đọc ra: người đang nói là người quen {track.name}. "
+        back = (f"Lượt trước là {track.prev_call} (người khác) nói, giờ {track.call} nói: trả lời {track.call}, "
+                f"nối tiếp chuyện đang dở cho tự nhiên; tên đã gọi ở các lượt trước đều ĐÚNG người lúc đó -> không xin "
+                f"lỗi, không đính chính. " if track.changed else "")
+        return (f"[Ghi chú hệ thống, không đọc ra: người đang nói là người quen {track.name}. {back}"
                 f"Gọi người dùng là \"{track.call}\" và xưng hô cho hợp; thỉnh thoảng gọi tên cho thân mật, "
                 f"đừng lặp ở mọi câu. " + tail)
     changed = (f"Người đang nói vừa ĐỔI sang người khác, không còn là {track.prev_call}: đừng gọi theo tên đó nữa. "

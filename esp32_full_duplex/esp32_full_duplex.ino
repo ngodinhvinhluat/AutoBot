@@ -154,6 +154,8 @@ volatile uint32_t lastTtfaMs = 0;        // Độ trễ từ START_OF_TTS tới 
 char ipStr[16] = "-";
 volatile uint8_t wifiProblem = 0;        // 0: chưa rõ, 1: không thấy mạng, 2: thấy mạng nhưng không vào được
 volatile uint32_t turnPlayedBytes = 0;   // Số byte PCM đã thực sự phát ra loa trong lượt hiện tại
+volatile int32_t turnPeakIn = 0;          // Biên độ đỉnh PCM nhận từ Server trong lượt (0 = Server gửi toàn im lặng)
+volatile int32_t turnPeakOut = 0;         // Biên độ đỉnh sau khi nhân âm lượng, đẩy ra I2S
 
 // ================= ÂM LƯỢNG LOA (chỉnh bằng giọng nói qua Server: "VOL:<0-100>") =================
 // Tai người cảm nhận âm lượng theo thang logarit -> hệ số biên độ = (v/100)^2 cho cảm giác to/nhỏ đều tay
@@ -607,6 +609,9 @@ void speakerPlayTask(void* parameter) {
         const int32_t gain = spkGainQ15;                // gain <= 1.0 nên không thể tràn 16-bit
         for (size_t i = 0; i < n; i++) {
           int16_t v = (int16_t)(((int32_t)mono[i] * gain) >> 15);
+          int32_t ai = abs((int32_t)mono[i]), ao = abs((int32_t)v);
+          if (ai > turnPeakIn) turnPeakIn = ai;
+          if (ao > turnPeakOut) turnPeakOut = ao;
           stereoBuf[2 * i] = v;
           stereoBuf[2 * i + 1] = v;
         }
@@ -711,6 +716,8 @@ void webSocketEvent(WStype_t type, uint8_t* payload, size_t length) {
         turnRxBytes = 0;
         turnDroppedBytes = 0;
         turnPlayedBytes = 0;
+        turnPeakIn = 0;
+        turnPeakOut = 0;
         resetTurnText();
         firstChunkLogged = false;
         ttsStartMillis = millis();

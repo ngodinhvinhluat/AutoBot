@@ -81,6 +81,7 @@ async def _stream_turn(
     tts_enabled: bool = True,
     send_lead: float = TTS_SEND_LEAD_DEFAULT,
     ai_hint: str = "",
+    speaker: str = "",
     voice_note: str = "",
     on_reply_tags: Optional[Callable[[List[ReplyTag], bool], Any]] = None,  # trả về str | None, hoặc awaitable của nó
     on_live_tags: Optional[Callable[[List[ReplyTag]], Awaitable[None]]] = None,
@@ -89,6 +90,7 @@ async def _stream_turn(
     """
     ai_hint: ghi chú (xưng hô theo giọng, quy tắc ghi nhớ giọng) chỉ gửi kèm câu nói cho AI ở lượt này;
     log / Dashboard / ngữ cảnh lưu lại / bộ Nội bộ dùng câu gốc.
+    speaker: nhãn người nói gắn trước câu nói trong ngữ cảnh AI (để AI biết ai nói câu nào khi nhiều người thay nhau nói).
     on_reply_tags(thẻ, AI đã nói gì chưa): xử lý thẻ [[...]] AI chèn trong câu trả lời (đã tách, không đọc ra);
     trả về câu cần đọc thêm (VD từ chối lưu giọng) hoặc None.
     on_live_tags(thẻ mới): gọi NGAY khi thẻ xuất hiện trong luồng trả lời, trước khi mệnh đề kế tiếp được đọc
@@ -268,7 +270,7 @@ async def _stream_turn(
     # Tầng 1: sinh câu trả lời theo nhà cung cấp chọn trên Dashboard (DxAI / Gemini); thiếu khóa / lỗi -> bộ Nội bộ
     provider, api_key, problem = providers.resolve()
     if provider is not None:
-        chat = provider.make_turn(api_key, session_state, user_text, ai_hint)
+        chat = provider.make_turn(api_key, session_state, user_text, ai_hint, speaker)
         live_chat = chat
         ai_ok = True
         try:

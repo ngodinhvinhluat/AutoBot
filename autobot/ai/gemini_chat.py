@@ -14,13 +14,16 @@ class GeminiChatTurn:
     stream_clauses() có thể bị hủy giữa chừng (timeout) -> phần đã nói vẫn giữ trong reply_texts để lưu ngữ cảnh.
     """
 
-    def __init__(self, api_key: str, session_state: Dict[str, Any], user_text: str, hint: str = "") -> None:
-        """hint: ghi chú hệ thống chỉ gửi kèm lượt này; ngữ cảnh lưu lại chỉ giữ câu nói gốc"""
+    def __init__(self, api_key: str, session_state: Dict[str, Any], user_text: str, hint: str = "",
+                 speaker: str = "") -> None:
+        """hint: ghi chú hệ thống chỉ gửi kèm lượt này; ngữ cảnh lưu lại chỉ giữ câu nói gốc
+        speaker: nhãn người nói (conversation/speaker_track.label) gắn trước câu nói, cả trong ngữ cảnh lưu lại"""
         from google.genai import types
 
         self._types = types
         self.api_key = api_key
         self.history: List[Any] = session_state.setdefault("gemini_contents", [])
+        user_text = f"[{speaker}] {user_text}" if speaker else user_text
         self.user_content = types.Content(role="user", parts=[types.Part(text=user_text)])
         prompt = f"{hint}\n{user_text}" if hint else user_text
         self.prompt_content = types.Content(role="user", parts=[types.Part(text=prompt)])
