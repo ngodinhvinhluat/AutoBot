@@ -169,9 +169,12 @@ SETTINGS_SCHEMA: List[Dict[str, Any]] = [
              "nói hay viết sai tên kiểu nào (xem cột \"Bạn nói\" ở Lịch sử hội thoại) thì thêm cách viết đó vào đây."},
     {"group": G_AI, "section": S_ADDRESS, "show_if": {"reply_mode": ["name"]},
      "key": "bot_aliases", "type": "text",
-     "default": "AI của Indus, AI của Industrial, AI team Industrial, AI của DX, AI DX, DX ơi, DxAI ơi, Đi Ích ơi, AIKO",
+     "default": "robot AI của DxFactory, robot của DxFactory, AI của DxFactory, robot DxFactory, AI của Indus, "
+                "AI của Industrial, AI team Industrial, robot team Industrial, AI của DX, AI DX, DX ơi, Đi Ích ơi, "
+                "robot ơi, rô bốt ơi",
      "label": "Cách gọi gián tiếp (ngăn bởi dấu phẩy)",
-     "help": "Lấy theo lời bot tự giới thiệu khi được hỏi \"bạn là ai\" (\"AIKO, cô em đồng nghiệp của team Industrial\"). "
+     "help": "Lấy theo lời bot tự giới thiệu khi được hỏi \"bạn là ai\" (\"em là Doxi, robot AI của DxFactory và team "
+             "Industrial\"). "
              "Nhắc tới một cụm trong này cũng tính là gọi bot. Cụm ngắn hay gặp trong chuyện thường (\"DX\", \"DxAI\" "
              "khi bàn dự án) nên kèm \"ơi\"; bị trả lời nhầm thì sửa / xóa bớt."},
     {"group": G_AI, "section": S_ADDRESS, "show_if": {"reply_mode": ["name"]},
